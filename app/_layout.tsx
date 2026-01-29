@@ -1,78 +1,61 @@
 // app/_layout.tsx
-import { Stack, useRouter, useSegments } from 'expo-router';
+// At the very top of app/_layout.tsx (or in a global init file)
+import { LogBox } from 'react-native';
+
+// Silence the specific deprecation warning from Expo Router / RN
+LogBox.ignoreLogs([
+  'SafeAreaView has been deprecated',
+  'SafeAreaView.*react-native-safe-area-context',
+  // Optional: silence more if needed
+  'ViewPropTypes will be removed',
+]);
+
+import { Stack, useRouter } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { useEffect } from 'react';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
 import '../global.css';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 SplashScreen.preventAutoHideAsync();
 
 function RootLayout() {
-  const { session, isLoading, signOut } = useAuth();
-  const segments = useSegments();
+  const { session, isLoading } = useAuth();
+
   const router = useRouter();
 
   useEffect(() => {
     if (isLoading) return;
 
-    const inAuthGroup = segments[0] === '(auth)';
-    const inAppGroup = segments[0] === '(app)';
-
-    // Valid roles that can be used for routing
-    const validRoles = ['admin', 'parent', 'dm'];
-    const userRole = session?.user?.role?.toLowerCase();
-    const userType = session?.user?.userType?.toLowerCase();
-
     if (!session) {
-      // Not signed in, redirect to login
-      if (!inAuthGroup) {
-        router.replace('/(auth)/login');
-      }
-      SplashScreen.hideAsync();
+      router.replace('/(auth)/login');
     } else {
-      // Determine effective role for validation
-      let effectiveRole: string | undefined;
+      const role = session.user?.role === 'user' ? session.user?.userType : session.user?.role;
 
-      if (userRole === 'user') {
-        // If role is USER, use userType
-        effectiveRole = userType;
-      } else {
-        // Use role directly
-        effectiveRole = userRole;
-      }
-
-      // Check if effective role is valid
-      if (!effectiveRole || !validRoles.includes(effectiveRole)) {
-        signOut().then(() => {
-          router.replace('/(auth)/login');
-        });
-        return;
-      }
-
-      // Signed in with valid role
-      if (inAuthGroup) {
-        // User is signed in but on auth screen, redirect to app
-        router.replace('/(app)');
-      } else if (inAppGroup) {
-        // User is in app group - let the (app)/_layout.tsx handle role-based routing
-        // Just hide splash screen
-        SplashScreen.hideAsync();
-      } else {
-        // Not in auth or app group, redirect to app
-        router.replace('/(app)');
-      }
+      router.replace(`/(app)/(${role.toLowerCase()})`);
     }
-  }, [session, segments, isLoading, router, signOut]);
+    SplashScreen.hideAsync();
+  }, [session, isLoading]);
 
   if (isLoading) {
     return null;
   }
 
   return (
-    <Stack screenOptions={{ headerShown: false }}>
-      <Stack.Screen name="(auth)" />
-      <Stack.Screen name="(app)" />
-    </Stack>
+    <SafeAreaProvider>
+      <Stack screenOptions={{ headerShown: false }}>
+        <Stack.Screen name="(auth)" />
+        <Stack.Screen name="(app)" />
+        {/* <Stack.Screen name='(app)/settings' /> */}
+        <Stack.Screen
+          name="(dm-modal)/student-detail"
+          options={{
+            animation: 'fade', // or 'fade_from_bottom'
+            gestureEnabled: true, // iOS swipe-down to dismiss
+          }}
+        />
+      </Stack>
+    </SafeAreaProvider>
   );
 }
 

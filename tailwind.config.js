@@ -11,6 +11,7 @@ module.exports = {
       colors: {
         background: '#ffffff',
         primary: '#133186',
+        main: '#005ec4',
         'primary-foreground': '#ffffff',
         secondary: '#f1f5f9',
         'secondary-foreground': '#0f172a',

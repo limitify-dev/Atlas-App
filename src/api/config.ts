@@ -4,7 +4,9 @@
 
 const ENV = {
   development: {
-    API_URL: 'http://192.168.1.68:4000',
+    // API_URL: 'http://172.20.10.10:4000',
+    API_URL: 'http://localhost:4000',
+    // API_URL: 'http://192.168.1.70:4000',
     TIMEOUT: 30000,
   },
   production: {

@@ -1,8 +1,4 @@
-/**
- * Authentication Service
- * Handles all authentication-related API calls
- */
-
+// src/api/services/auth.service.ts
 import * as AsyncStorage from 'expo-secure-store';
 import { apiClient } from '@/api/client';
 import { API_ENDPOINTS } from '@/api/config';
@@ -29,6 +25,7 @@ export class AuthService {
       identifier,
       password,
     } as SignInRequest);
+
 
     // Store tokens and user data
     await Promise.all([
@@ -70,6 +67,13 @@ export class AuthService {
   }
 
   /**
+   * Get stored refresh token
+   */
+  static async getRefreshToken(): Promise<string | null> {
+    return await AsyncStorage.getItemAsync(STORAGE_KEYS.REFRESH_TOKEN);
+  }
+
+  /**
    * Check if user is authenticated
    */
   static async isAuthenticated(): Promise<boolean> {
@@ -96,20 +100,16 @@ export class AuthService {
    * Refresh user data from server
    */
   static async refreshUser(): Promise<User> {
-    const token = this.refreshAccessToken();
-    if (!token) {
-      throw new Error('No refresh token available');
-    }
-
-    const response = await apiClient.post<User>(API_ENDPOINTS.auth.me, {
-      token,
-    });
+    const response = await apiClient.get<User>(API_ENDPOINTS.auth.me);
+    
+    
     await AsyncStorage.setItemAsync(STORAGE_KEYS.USER, JSON.stringify(response.data));
     return response.data;
   }
 
   /**
    * Refresh access token using refresh token
+   * Note: This is now handled automatically by the API client interceptor
    */
   static async refreshAccessToken(): Promise<string> {
     const refreshToken = await AsyncStorage.getItemAsync(STORAGE_KEYS.REFRESH_TOKEN);
@@ -117,14 +117,22 @@ export class AuthService {
       throw new Error('No refresh token available');
     }
 
-    const response = await apiClient.post<{ accessToken: string }>(
+    const response = await apiClient.post<SignInResponse>(
       API_ENDPOINTS.auth.refreshToken,
-      {
-        refreshToken,
-      }
+      { refreshToken }
     );
 
+    // Store new tokens
     await AsyncStorage.setItemAsync(STORAGE_KEYS.TOKEN, response.data.accessToken);
+    if (response.data.refreshToken) {
+      await AsyncStorage.setItemAsync(STORAGE_KEYS.REFRESH_TOKEN, response.data.refreshToken);
+    }
+    
+    // Update user data if provided
+    if (response.data.user) {
+      await AsyncStorage.setItemAsync(STORAGE_KEYS.USER, JSON.stringify(response.data.user));
+    }
+
     return response.data.accessToken;
   }
 }

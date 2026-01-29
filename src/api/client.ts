@@ -30,7 +30,17 @@ export interface ApiError {
  */
 interface RequestConfig extends RequestInit {
   params?: Record<string, string | number | boolean>;
+  _retry?: boolean; // Flag to prevent infinite retry loops
 }
+
+/**
+ * Storage keys
+ */
+const STORAGE_KEYS = {
+  TOKEN: 'userToken',
+  REFRESH_TOKEN: 'refreshToken',
+  USER: 'currentUser',
+};
 
 /**
  * API Client class
@@ -38,6 +48,11 @@ interface RequestConfig extends RequestInit {
 class ApiClient {
   private baseURL: string;
   private timeout: number;
+  private isRefreshing = false;
+  private failedQueue: Array<{
+    resolve: (value: any) => void;
+    reject: (reason: any) => void;
+  }> = [];
 
   constructor() {
     this.baseURL = API_CONFIG.API_URL;
@@ -45,14 +60,92 @@ class ApiClient {
   }
 
   /**
+   * Process queued requests after token refresh
+   */
+  private processQueue(error: ApiError | null, token: string | null = null) {
+    this.failedQueue.forEach((promise) => {
+      if (error) {
+        promise.reject(error);
+      } else {
+        promise.resolve(token);
+      }
+    });
+
+    this.failedQueue = [];
+  }
+
+  /**
    * Get auth token from storage
    */
   private async getAuthToken(): Promise<string | null> {
     try {
-      return await SecureStore.getItemAsync('userToken');
+      return await SecureStore.getItemAsync(STORAGE_KEYS.TOKEN);
     } catch (error) {
       console.error('Failed to get auth token:', error);
       return null;
+    }
+  }
+
+  /**
+   * Get refresh token from storage
+   */
+  private async getRefreshToken(): Promise<string | null> {
+    try {
+      return await SecureStore.getItemAsync(STORAGE_KEYS.REFRESH_TOKEN);
+    } catch (error) {
+      console.error('Failed to get refresh token:', error);
+      return null;
+    }
+  }
+
+  /**
+   * Refresh access token
+   */
+  private async refreshAccessToken(): Promise<string> {
+    const refreshToken = await this.getRefreshToken();
+    
+    if (!refreshToken) {
+      throw {
+        message: 'No refresh token available',
+        status: 401,
+      } as ApiError;
+    }
+
+    try {
+      // Make direct fetch call to avoid retry logic
+      const response = await fetch(`${this.baseURL}/auth/refresh`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ refreshToken }),
+      });
+
+      if (!response.ok) {
+        throw {
+          message: 'Failed to refresh token',
+          status: response.status,
+        } as ApiError;
+      }
+
+      const data = await response.json();
+      const { accessToken, refreshToken: newRefreshToken, user } = data;
+
+      // Store new tokens
+      await SecureStore.setItemAsync(STORAGE_KEYS.TOKEN, accessToken);
+      
+      if (newRefreshToken) {
+        await SecureStore.setItemAsync(STORAGE_KEYS.REFRESH_TOKEN, newRefreshToken);
+      }
+
+      // Update user if provided
+      if (user) {
+        await SecureStore.setItemAsync(STORAGE_KEYS.USER, JSON.stringify(user));
+      }
+
+      return accessToken;
+    } catch (error) {
+      throw error;
     }
   }
 
@@ -97,11 +190,12 @@ class ApiClient {
    * Handle unauthorized response by clearing auth and redirecting to sign in
    */
   private async handleUnauthorized(): Promise<void> {
-    await SecureStore.deleteItemAsync('userToken');
-    await SecureStore.deleteItemAsync('refreshToken');
-    await SecureStore.deleteItemAsync('currentUser');
+    
+    await SecureStore.deleteItemAsync(STORAGE_KEYS.TOKEN);
+    await SecureStore.deleteItemAsync(STORAGE_KEYS.REFRESH_TOKEN);
+    await SecureStore.deleteItemAsync(STORAGE_KEYS.USER);
 
-    router.replace('/(auth)/sign-in');
+    router.replace('/(auth)/login');
   }
 
   /**
@@ -119,10 +213,6 @@ class ApiClient {
     }
 
     if (!response.ok) {
-      if (response.status === 401) {
-        await this.handleUnauthorized();
-      }
-
       throw {
         message: data.message || 'An error occurred',
         status: response.status,
@@ -138,10 +228,10 @@ class ApiClient {
   }
 
   /**
-   * Make API request with timeout
+   * Make API request with timeout and token refresh handling
    */
   private async request<T>(endpoint: string, config: RequestConfig = {}): Promise<ApiResponse<T>> {
-    const { params, ...fetchConfig } = config;
+    const { params, _retry, ...fetchConfig } = config;
 
     const url = this.buildUrl(endpoint, params);
     const headers = await this.createHeaders(fetchConfig.headers);
@@ -158,6 +248,59 @@ class ApiClient {
       });
 
       clearTimeout(timeoutId);
+
+      // Handle 401 Unauthorized
+      if (response.status === 401 && !_retry) {
+
+        // If already refreshing, queue this request
+        if (this.isRefreshing) {
+          return new Promise<ApiResponse<T>>((resolve, reject) => {
+            this.failedQueue.push({
+              resolve: async (token: string) => {
+                try {
+                  // Retry the request with new token
+                  const newHeaders = await this.createHeaders(fetchConfig.headers);
+                  const retryResponse = await fetch(url, {
+                    ...fetchConfig,
+                    headers: newHeaders,
+                  });
+                  const result = await this.handleResponse<T>(retryResponse);
+                  resolve(result);
+                } catch (err) {
+                  reject(err);
+                }
+              },
+              reject,
+            });
+          });
+        }
+
+        // Start token refresh
+        this.isRefreshing = true;
+
+        try {
+          const newToken = await this.refreshAccessToken();
+          this.processQueue(null, newToken);
+
+          // Retry original request with new token
+          const newHeaders = await this.createHeaders(fetchConfig.headers);
+          const retryResponse = await fetch(url, {
+            ...fetchConfig,
+            headers: newHeaders,
+          });
+
+          this.isRefreshing = false;
+          return this.handleResponse<T>(retryResponse);
+        } catch (refreshError) {
+          this.processQueue(refreshError as ApiError, null);
+          this.isRefreshing = false;
+
+          // If refresh failed, handle unauthorized
+          await this.handleUnauthorized();
+          throw refreshError;
+        }
+      }
+
       return this.handleResponse<T>(response);
     } catch (error: any) {
       clearTimeout(timeoutId);

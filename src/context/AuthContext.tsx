@@ -8,7 +8,6 @@ import {
   type PropsWithChildren,
 } from 'react';
 import { useStorageState } from '@/lib/useStorageState';
-import { UserRole } from '@/types/user';
 import { AuthService } from '@/api/services/auth.service';
 import type { User } from '@/types/api';
 
@@ -72,8 +71,14 @@ export function AuthProvider({ children }: PropsWithChildren) {
           try {
             const freshUser = await AuthService.refreshUser();
             setUser(freshUser);
-          } catch (error) {
+          } catch (error: any) {
             console.error('Failed to refresh user:', error);
+            // If 401, the interceptor will handle token refresh automatically
+            if (error?.response?.status === 401) {
+              // Token refresh failed, sign out
+              console.warn('Token refresh failed, signing out');
+              await signOut();
+            }
           }
         } else {
           // No cached user, fetch from server
@@ -109,7 +114,6 @@ export function AuthProvider({ children }: PropsWithChildren) {
       const storedToken = await AuthService.getToken();
       setToken(storedToken);
     } catch (error) {
-      console.error('Sign in failed:', error);
       throw error;
     }
   };
@@ -117,11 +121,11 @@ export function AuthProvider({ children }: PropsWithChildren) {
   const signOut = async () => {
     try {
       await AuthService.signOut();
-      setUser(null);
-      setToken(null);
     } catch (error) {
       console.error('Sign out failed:', error);
-      throw error;
+    } finally {
+      setUser(null);
+      setToken(null);
     }
   };
 

@@ -64,7 +64,7 @@ export default function Login() {
         keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 20}>
         <View className="flex-1 items-center justify-center px-6">
           {/* Logo / Header */}
-          <View className="mb-20 items-center">
+          <View className="mb-10 items-center">
             <View className="mb-6 h-28 w-28 items-center justify-center rounded-3xl">
               <Image
                 source={require('../../assets/atlas-icon.png')}
@@ -73,7 +73,7 @@ export default function Login() {
               />
             </View>
             <Text className="mb-2 text-3xl font-semibold tracking-tight text-gray-900">
-              {step === 'email' || step === 'loading' ? 'Atlas' : 'Welcome back'}
+              {step === 'email' || step === 'loading' ? '' : 'Welcome back'}
             </Text>
             {(step === 'auth-method' || step === 'password') && (
               <Text className="text-base text-gray-600">{email}</Text>
@@ -180,11 +180,11 @@ export default function Login() {
                 </TouchableOpacity>
 
                 <TouchableOpacity className="items-center py-2">
-                  <Text className="text-primary text-base font-medium">Forgot password?</Text>
+                  <Text className="text-base font-medium text-primary">Forgot password?</Text>
                 </TouchableOpacity>
 
                 <TouchableOpacity onPress={handleBack} className="mt-4 items-center py-2">
-                  <Text className="text-primary text-base font-medium">
+                  <Text className="text-base font-medium text-primary">
                     Use a different account
                   </Text>
                 </TouchableOpacity>
