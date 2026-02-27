@@ -9,22 +9,74 @@ import {
   StatusBar,
   ActivityIndicator,
   Alert,
+  ScrollView,
+  Modal,
+  Pressable,
+  Linking,
 } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '@/context/AuthContext';
-import { useState } from 'react';
+import { useTheme } from '@/context/ThemeContext';
+import { useEffect, useRef, useState, useMemo } from 'react';
+import { API_CONFIG } from '@/api/config';
+
+const resolveWebBaseUrl = () => {
+  const explicit = process.env.EXPO_PUBLIC_WEB_URL;
+  if (explicit) {
+    return explicit.replace(/\/$/, '');
+  }
+
+  // Default dev convention in this project: API on :4000 and Web on :3000.
+  if (API_CONFIG.API_URL.includes(':4000')) {
+    return API_CONFIG.API_URL.replace(':4000', ':3000').replace(/\/$/, '');
+  }
+
+  // Fallback for production if not configured.
+  return 'https://atlasapp.com';
+};
 
 export default function Login() {
-  const { signIn } = useAuth();
+  const {
+    signIn,
+    loginWithRememberedAccount,
+    rememberedAccounts,
+    isRememberedAccountsLoading,
+    forgetRememberedAccount,
+    clearRememberedAccounts,
+  } = useAuth();
+  const { palette, isDark } = useTheme();
   const [step, setStep] = useState<'email' | 'loading' | 'auth-method' | 'password'>('email');
+  const [viewMode, setViewMode] = useState<'chooser' | 'form'>('form');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [focusedField, setFocusedField] = useState<string | null>(null);
+  const [showManageAccountsModal, setShowManageAccountsModal] = useState(false);
+  const resolvedInitialModeRef = useRef(false);
+
+  const validRememberedAccounts = useMemo(
+    () => rememberedAccounts.filter((account) => account.hasSavedLoginDetails),
+    [rememberedAccounts]
+  );
+
+  useEffect(() => {
+    if (isRememberedAccountsLoading) return;
+
+    if (!resolvedInitialModeRef.current) {
+      setViewMode(validRememberedAccounts.length > 0 ? 'chooser' : 'form');
+      resolvedInitialModeRef.current = true;
+      return;
+    }
+
+    if (validRememberedAccounts.length === 0 && viewMode === 'chooser') {
+      setViewMode('form');
+      setStep('email');
+    }
+  }, [isRememberedAccountsLoading, validRememberedAccounts.length, viewMode]);
 
   const handleEmailSubmit = () => {
     if (!email) return;
     setStep('loading');
-    // Simulate checking account
     setTimeout(() => {
       setStep('auth-method');
     }, 800);
@@ -34,14 +86,64 @@ export default function Login() {
     setStep('password');
   };
 
+  const promptSaveLoginDetails = () =>
+    new Promise<boolean>((resolve) => {
+      Alert.alert(
+        'Save login details?',
+        'Save this account on this phone so next time you can log in instantly without password.',
+        [
+          { text: 'Not now', style: 'cancel', onPress: () => resolve(false) },
+          { text: 'Save', onPress: () => resolve(true) },
+        ]
+      );
+    });
+
   const handleLogin = async () => {
     if (!email || !password) return;
 
     setLoading(true);
     try {
-      await signIn(email, password);
-      // Navigation will be handled automatically by the auth context
+      const existingAccount = rememberedAccounts.find(
+        (account) => account.email.toLowerCase() === email.trim().toLowerCase()
+      );
+      let shouldSaveLoginDetails = Boolean(existingAccount?.hasSavedLoginDetails);
+      if (!shouldSaveLoginDetails) {
+        shouldSaveLoginDetails = await promptSaveLoginDetails();
+      }
+
+      await signIn(email.trim(), password, { saveLoginDetails: shouldSaveLoginDetails });
     } catch (error: any) {
+      if (error?.code === 'DEFAULT_PASSWORD_CHANGE_REQUIRED') {
+        Alert.alert(
+          'Password reset required',
+          'This account is still using the default password. Request a password reset to continue.',
+          [
+            { text: 'Cancel', style: 'cancel' },
+            {
+              text: 'Request reset',
+              onPress: async () => {
+                const baseUrl = resolveWebBaseUrl();
+                const query = email
+                  ? `?email=${encodeURIComponent(email)}&from=default-password`
+                  : '?from=default-password';
+                const url = `${baseUrl}/reset-password${query}`;
+
+                try {
+                  const canOpen = await Linking.canOpenURL(url);
+                  if (!canOpen) {
+                    Alert.alert('Cannot open link', 'Unable to open the password reset page.');
+                    return;
+                  }
+                  await Linking.openURL(url);
+                } catch {
+                  Alert.alert('Cannot open link', 'Unable to open the password reset page.');
+                }
+              },
+            },
+          ]
+        );
+        return;
+      }
       Alert.alert('Login Failed', error.message || 'Please check your credentials and try again.');
     } finally {
       setLoading(false);
@@ -55,161 +157,430 @@ export default function Login() {
     }
   };
 
+  const handleSelectRememberedAccount = async (account: (typeof rememberedAccounts)[number]) => {
+    setPassword('');
+
+    if (account.hasSavedLoginDetails) {
+      setLoading(true);
+      try {
+        await loginWithRememberedAccount(account.id);
+        return;
+      } catch (error: any) {
+        Alert.alert(
+          'Saved login unavailable',
+          error?.message || 'Please sign in with your password for this account.'
+        );
+      } finally {
+        setLoading(false);
+      }
+    }
+
+    setEmail(account.email);
+    setViewMode('form');
+    setStep('password');
+  };
+
+  const handleUseAnotherAccount = () => {
+    setShowManageAccountsModal(false);
+    setViewMode('form');
+    setStep('email');
+    setEmail('');
+    setPassword('');
+  };
+
+  const handleBackToSavedAccounts = () => {
+    setShowManageAccountsModal(false);
+    setViewMode('chooser');
+    setStep('email');
+    setPassword('');
+  };
+
+  const handleDeleteRememberedAccount = async (accountId: string) => {
+    await forgetRememberedAccount(accountId);
+  };
+
+  const inputStyle = (field: string) => ({
+    borderColor: focusedField === field ? palette.primary : palette.border,
+    backgroundColor: focusedField === field ? palette.card : palette.cardSoft,
+    color: palette.text,
+  });
+
   return (
     <>
-      <StatusBar barStyle="dark-content" />
+      <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        className="flex-1 bg-white"
+        className="flex-1"
+        style={{ backgroundColor: palette.background }}
         keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 20}>
         <View className="flex-1 items-center justify-center px-6">
-          {/* Logo / Header */}
-          <View className="mb-10 items-center">
-            <View className="mb-6 h-28 w-28 items-center justify-center rounded-3xl">
-              <Image
-                source={require('../../assets/atlas-icon.png')}
-                className="h-24 w-24"
-                resizeMode="contain"
-              />
+          {isRememberedAccountsLoading && (
+            <View className="items-center">
+              <ActivityIndicator size="large" color={palette.primary} />
             </View>
-            <Text className="mb-2 text-3xl font-semibold tracking-tight text-gray-900">
-              {step === 'email' || step === 'loading' ? '' : 'Welcome back'}
-            </Text>
-            {(step === 'auth-method' || step === 'password') && (
-              <Text className="text-base text-gray-600">{email}</Text>
-            )}
-          </View>
-
-          {/* Form */}
-          <View className="w-full max-w-sm">
-            {step === 'email' && (
-              <>
-                <TextInput
-                  className={`text-md mb-4 w-full rounded-xl border p-4 text-gray-900 ${
-                    focusedField === 'email'
-                      ? 'border-primary bg-white'
-                      : 'border-gray-200 bg-gray-50'
-                  }`}
-                  placeholder="Email or username"
-                  placeholderTextColor="#9CA3AF"
-                  value={email}
-                  onChangeText={setEmail}
-                  onFocus={() => setFocusedField('email')}
-                  onBlur={() => setFocusedField(null)}
-                  keyboardType="email-address"
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  autoFocus
-                  onSubmitEditing={handleEmailSubmit}
-                  returnKeyType="next"
-                />
-
-                <TouchableOpacity
-                  onPress={handleEmailSubmit}
-                  disabled={!email.trim() || loading}
-                  className={`w-full items-center rounded-xl p-4 ${
-                    email.trim() ? 'bg-primary' : 'bg-gray-200'
-                  }`}>
-                  <Text
-                    className={`text-lg font-semibold ${
-                      email.trim() ? 'text-white' : 'text-gray-400'
-                    }`}>
-                    Continue
-                  </Text>
-                </TouchableOpacity>
-              </>
-            )}
-
-            {step === 'loading' && (
-              <View className="items-center py-12">
-                <ActivityIndicator size="large" color="#133186" />
-              </View>
-            )}
-
-            {step === 'auth-method' && (
-              <View className="overflow-hidden rounded-xl border border-[#e2e8f0]">
-                <TouchableOpacity
-                  onPress={handleUsePassword}
-                  className="w-full items-center bg-white p-5">
-                  <Text className="text-lg font-medium text-gray-900">Use Password</Text>
-                </TouchableOpacity>
-                <View className="h-px bg-[#e2e8f0]" />
-                <TouchableOpacity className="w-full items-center bg-white p-5 opacity-60">
-                  <Text className="text-lg font-medium text-gray-900">Use Passkey</Text>
-                </TouchableOpacity>
-              </View>
-            )}
-
-            {step === 'password' && (
-              <>
-                <TextInput
-                  className={`mb-4 w-full rounded-xl border p-4 text-base text-gray-900 ${
-                    focusedField === 'password'
-                      ? 'border-primary bg-white'
-                      : 'border-gray-200 bg-gray-50'
-                  }`}
-                  placeholder="Password"
-                  placeholderTextColor="#9CA3AF"
-                  value={password}
-                  onChangeText={setPassword}
-                  onFocus={() => setFocusedField('password')}
-                  onBlur={() => setFocusedField(null)}
-                  secureTextEntry
-                  autoCapitalize="none"
-                  autoFocus
-                  returnKeyType="go"
-                  onSubmitEditing={handleLogin}
-                />
-
-                <TouchableOpacity
-                  onPress={handleLogin}
-                  disabled={!password.trim() || loading}
-                  className={`mb-4 w-full items-center rounded-xl p-4 ${
-                    password.trim() && !loading ? 'bg-primary' : 'bg-gray-200'
-                  }`}>
-                  {loading ? (
-                    <ActivityIndicator color="white" />
-                  ) : (
-                    <Text
-                      className={`text-lg font-semibold ${
-                        password.trim() ? 'text-white' : 'text-gray-400'
-                      }`}>
-                      Sign In
-                    </Text>
-                  )}
-                </TouchableOpacity>
-
-                <TouchableOpacity className="items-center py-2">
-                  <Text className="text-base font-medium text-primary">Forgot password?</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity onPress={handleBack} className="mt-4 items-center py-2">
-                  <Text className="text-base font-medium text-primary">
-                    Use a different account
-                  </Text>
-                </TouchableOpacity>
-              </>
-            )}
-          </View>
-
-          {/* Back / Different account */}
-          {step === 'auth-method' && (
-            <TouchableOpacity onPress={handleBack} className="mt-8 items-center">
-              <Text className="text-gray-500">← Back to email</Text>
-            </TouchableOpacity>
           )}
 
-          {/* Powered by */}
-          {step === 'email' && (
-            <View className="absolute bottom-12 items-center">
-              <View className="flex-row items-center gap-1">
-                <Text className="text-base text-gray-600">Powered by</Text>
-                <Text className="text-base font-semibold text-gray-900">LIMITIFY</Text>
+          {!isRememberedAccountsLoading &&
+            viewMode === 'chooser' &&
+            validRememberedAccounts.length > 0 && (
+              <>
+                <TouchableOpacity
+                  onPress={() => setShowManageAccountsModal(true)}
+                  className="absolute right-6 z-20 rounded-full p-2"
+                  style={{
+                    top: Platform.OS === 'ios' ? 56 : 24,
+                    backgroundColor: palette.card,
+                  }}>
+                  <Ionicons name="ellipsis-vertical" size={18} color={palette.textMuted} />
+                </TouchableOpacity>
+
+                <View className="w-full max-w-sm">
+                  <View className="mb-10 items-center">
+                    <View className="mb-6 h-28 w-28 items-center justify-center rounded-3xl">
+                      <Image
+                        source={require('../../assets/atlas-icon.png')}
+                        className="h-24 w-24"
+                        resizeMode="contain"
+                      />
+                    </View>
+                  </View>
+
+                  <ScrollView
+                    className="mb-6"
+                    contentContainerStyle={{ gap: 12 }}
+                    showsVerticalScrollIndicator={false}>
+                    {validRememberedAccounts.map((account) => (
+                      <TouchableOpacity
+                        key={account.id}
+                        activeOpacity={0.9}
+                        onPress={() => handleSelectRememberedAccount(account)}
+                        className="flex-row items-center rounded-2xl border px-4 py-3.5"
+                        style={{ borderColor: palette.border, backgroundColor: palette.card }}>
+                        <View
+                          className="mr-3 h-14 w-14 items-center justify-center overflow-hidden rounded-full"
+                          style={{ backgroundColor: isDark ? '#1F2937' : palette.border }}>
+                          {account.avatar ? (
+                            <Image
+                              source={{ uri: account.avatar }}
+                              className="h-full w-full"
+                              resizeMode="cover"
+                            />
+                          ) : (
+                            <Ionicons name="person-outline" size={22} color={palette.textMuted} />
+                          )}
+                        </View>
+
+                        <View className="flex-1">
+                          <Text className="font-n-semibold text-lg" style={{ color: palette.text }}>
+                            {account.name}
+                          </Text>
+                          <Text
+                            className="font-n-regular text-sm"
+                            style={{ color: palette.textMuted }}>
+                            {account.email}
+                          </Text>
+                        </View>
+
+                        <Ionicons name="chevron-forward" size={20} color={palette.textMuted} />
+                      </TouchableOpacity>
+                    ))}
+                  </ScrollView>
+
+                  <TouchableOpacity
+                    onPress={handleUseAnotherAccount}
+                    className="w-full items-center rounded-2xl border p-4"
+                    style={{ borderColor: palette.border, backgroundColor: palette.card }}>
+                    <Text className="font-n-semibold text-lg" style={{ color: palette.text }}>
+                      Use another account
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+
+                <View className="absolute bottom-12 items-center">
+                  <View className="flex-row items-center gap-1">
+                    <Text className="text-base" style={{ color: palette.textMuted }}>
+                      Powered by
+                    </Text>
+                    <Text className="font-n-semibold text-base" style={{ color: palette.text }}>
+                      LIMITIFY
+                    </Text>
+                  </View>
+                </View>
+              </>
+            )}
+
+          {!isRememberedAccountsLoading && viewMode === 'form' && (
+            <>
+              {validRememberedAccounts.length > 0 && (
+                <TouchableOpacity
+                  onPress={handleBackToSavedAccounts}
+                  className="absolute left-6 z-20 rounded-full p-2"
+                  style={{
+                    top: Platform.OS === 'ios' ? 56 : 24,
+                    backgroundColor: palette.card,
+                  }}>
+                  <Ionicons name="arrow-back" size={20} color={palette.textMuted} />
+                </TouchableOpacity>
+              )}
+
+              <View className="mb-10 items-center">
+                <View className="mb-6 h-28 w-28 items-center justify-center rounded-3xl">
+                  <Image
+                    source={require('../../assets/atlas-icon.png')}
+                    className="h-24 w-24"
+                    resizeMode="contain"
+                  />
+                </View>
+                <Text
+                  className="mb-2 font-n-semibold text-3xl tracking-tight"
+                  style={{ color: palette.text }}>
+                  {step === 'email' || step === 'loading' ? '' : 'Welcome back'}
+                </Text>
+                {(step === 'auth-method' || step === 'password') && (
+                  <Text className="text-base" style={{ color: palette.textMuted }}>
+                    {email}
+                  </Text>
+                )}
               </View>
-            </View>
+
+              <View className="w-full max-w-sm">
+                {step === 'email' && (
+                  <>
+                    <TextInput
+                      className="text-md mb-4 w-full rounded-xl border p-4"
+                      style={inputStyle('email')}
+                      placeholder="Email or username"
+                      placeholderTextColor={palette.textMuted}
+                      keyboardAppearance={isDark ? 'dark' : 'light'}
+                      value={email}
+                      onChangeText={setEmail}
+                      onFocus={() => setFocusedField('email')}
+                      onBlur={() => setFocusedField(null)}
+                      keyboardType="email-address"
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      autoFocus
+                      onSubmitEditing={handleEmailSubmit}
+                      returnKeyType="next"
+                    />
+
+                    <TouchableOpacity
+                      onPress={handleEmailSubmit}
+                      disabled={!email.trim() || loading}
+                      className="w-full items-center rounded-xl p-4"
+                      style={{
+                        backgroundColor: email.trim() ? palette.primary : palette.cardSoft,
+                      }}>
+                      <Text
+                        className="font-n-semibold text-lg"
+                        style={{ color: email.trim() ? '#FFFFFF' : palette.textMuted }}>
+                        Continue
+                      </Text>
+                    </TouchableOpacity>
+                  </>
+                )}
+
+                {step === 'loading' && (
+                  <View className="items-center py-12">
+                    <ActivityIndicator size="large" color={palette.primary} />
+                  </View>
+                )}
+
+                {step === 'auth-method' && (
+                  <View
+                    className="overflow-hidden rounded-xl border"
+                    style={{ borderColor: palette.border }}>
+                    <TouchableOpacity
+                      onPress={handleUsePassword}
+                      className="w-full items-center p-5"
+                      style={{ backgroundColor: palette.card }}>
+                      <Text className="font-n-medium text-lg" style={{ color: palette.text }}>
+                        Use Password
+                      </Text>
+                    </TouchableOpacity>
+                    <View className="h-px" style={{ backgroundColor: palette.border }} />
+                    <TouchableOpacity
+                      className="w-full items-center p-5 opacity-60"
+                      style={{ backgroundColor: palette.card }}>
+                      <Text className="font-n-medium text-lg" style={{ color: palette.text }}>
+                        Use Passkey
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
+
+                {step === 'password' && (
+                  <>
+                    <TextInput
+                      className="mb-4 w-full rounded-xl border p-4 text-base"
+                      style={inputStyle('password')}
+                      placeholder="Password"
+                      placeholderTextColor={palette.textMuted}
+                      keyboardAppearance={isDark ? 'dark' : 'light'}
+                      value={password}
+                      onChangeText={setPassword}
+                      onFocus={() => setFocusedField('password')}
+                      onBlur={() => setFocusedField(null)}
+                      secureTextEntry
+                      autoCapitalize="none"
+                      autoFocus
+                      returnKeyType="go"
+                      onSubmitEditing={handleLogin}
+                    />
+
+                    <TouchableOpacity
+                      onPress={handleLogin}
+                      disabled={!password.trim() || loading}
+                      className="mb-4 w-full items-center rounded-xl p-4"
+                      style={{
+                        backgroundColor:
+                          password.trim() && !loading ? palette.primary : palette.cardSoft,
+                      }}>
+                      {loading ? (
+                        <ActivityIndicator color="white" />
+                      ) : (
+                        <Text
+                          className="font-n-semibold text-lg"
+                          style={{ color: password.trim() ? '#FFFFFF' : palette.textMuted }}>
+                          Sign In
+                        </Text>
+                      )}
+                    </TouchableOpacity>
+
+                    <TouchableOpacity className="items-center py-2">
+                      <Text className="font-n-medium text-base" style={{ color: palette.primary }}>
+                        Forgot password?
+                      </Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity onPress={handleBack} className="mt-4 items-center py-2">
+                      <Text className="font-n-medium text-base" style={{ color: palette.primary }}>
+                        Use a different account
+                      </Text>
+                    </TouchableOpacity>
+                  </>
+                )}
+              </View>
+
+              {step === 'auth-method' && (
+                <TouchableOpacity onPress={handleBack} className="mt-8 items-center">
+                  <Text style={{ color: palette.textMuted }}>← Back to email</Text>
+                </TouchableOpacity>
+              )}
+
+              {step === 'email' && (
+                <View className="absolute bottom-12 items-center">
+                  <View className="flex-row items-center gap-1">
+                    <Text className="text-base" style={{ color: palette.textMuted }}>
+                      Powered by
+                    </Text>
+                    <Text className="font-n-semibold text-base" style={{ color: palette.text }}>
+                      LIMITIFY
+                    </Text>
+                  </View>
+                </View>
+              )}
+            </>
           )}
         </View>
       </KeyboardAvoidingView>
+
+      <Modal
+        visible={showManageAccountsModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowManageAccountsModal(false)}>
+        <View
+          className="flex-1 justify-end"
+          style={{ backgroundColor: isDark ? 'rgba(0,0,0,0.55)' : 'rgba(0,0,0,0.35)' }}>
+          <Pressable
+            onPress={() => setShowManageAccountsModal(false)}
+            style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 }}
+          />
+          <View
+            className="rounded-t-3xl px-5 pb-8 pt-5"
+            style={{
+              minHeight: '36%',
+              maxHeight: '48%',
+              backgroundColor: palette.background,
+            }}>
+            <View className="mb-4 flex-row items-center justify-between">
+              <Text className="font-n-bold text-lg" style={{ color: palette.text }}>
+                Manage Accounts
+              </Text>
+              <TouchableOpacity
+                onPress={() => setShowManageAccountsModal(false)}
+                className="rounded-full p-2"
+                style={{ backgroundColor: palette.card }}>
+                <Ionicons name="close" size={18} color={palette.textMuted} />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView style={{ flex: 1 }} contentContainerStyle={{ gap: 10, paddingBottom: 8 }}>
+              {validRememberedAccounts.map((account) => (
+                <View
+                  key={`manage-${account.id}`}
+                  className="flex-row items-center rounded-2xl border px-3 py-3"
+                  style={{ borderColor: palette.border, backgroundColor: palette.card }}>
+                  <View
+                    className="mr-3 h-12 w-12 items-center justify-center overflow-hidden rounded-full"
+                    style={{ backgroundColor: isDark ? '#1F2937' : palette.border }}>
+                    {account.avatar ? (
+                      <Image
+                        source={{ uri: account.avatar }}
+                        className="h-full w-full"
+                        resizeMode="cover"
+                      />
+                    ) : (
+                      <Ionicons name="person-outline" size={18} color={palette.textMuted} />
+                    )}
+                  </View>
+                  <View className="flex-1">
+                    <Text className="font-n-semibold text-base" style={{ color: palette.text }}>
+                      {account.name}
+                    </Text>
+                    <Text className="font-n-regular text-xs" style={{ color: palette.textMuted }}>
+                      {account.email}
+                    </Text>
+                  </View>
+                  <TouchableOpacity
+                    onPress={() => handleDeleteRememberedAccount(account.id)}
+                    className="rounded-full p-2"
+                    style={{ backgroundColor: isDark ? '#111827' : '#F3F4F6' }}>
+                    <Ionicons name="trash-outline" size={17} color="#DC2626" />
+                  </TouchableOpacity>
+                </View>
+              ))}
+            </ScrollView>
+
+            {validRememberedAccounts.length > 1 && (
+              <TouchableOpacity
+                onPress={() => {
+                  Alert.alert(
+                    'Delete all saved accounts?',
+                    'This will remove all accounts from this device.',
+                    [
+                      { text: 'Cancel', style: 'cancel' },
+                      {
+                        text: 'Delete All',
+                        style: 'destructive',
+                        onPress: async () => {
+                          await clearRememberedAccounts();
+                          setShowManageAccountsModal(false);
+                        },
+                      },
+                    ]
+                  );
+                }}
+                className="mt-5 items-center rounded-xl bg-red-500/20 py-4">
+                <Text className="text-md font-n-semibold" style={{ color: '#DC2626' }}>
+                  Delete all accounts
+                </Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        </View>
+      </Modal>
     </>
   );
 }

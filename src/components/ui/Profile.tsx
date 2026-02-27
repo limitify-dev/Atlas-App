@@ -1,34 +1,52 @@
-import { Ionicons } from "@expo/vector-icons";
-import { View, Text } from "react-native";
+import { Ionicons } from '@expo/vector-icons';
+import { View, Text } from 'react-native';
+import { useTheme } from '@/context/ThemeContext';
 
 export function ProfileInfo({ label, value, icon }: any) {
-    return (
-        <View className="w-[30%] items-center rounded-3xl border border-gray-50 bg-white p-4 shadow-lg shadow-gray-200">
-            <Ionicons name={icon} size={18} color="#3b82f6" />
-            <Text className="mt-2 text-[10px] font-bold uppercase text-gray-400">
-                {label}
-            </Text>
-            <Text className="text-sm font-bold text-gray-900">
-                {value}
-            </Text>
-        </View>
-    );
+  const { palette, isDark } = useTheme();
+  return (
+    <View
+      className="w-[30%] items-center rounded-3xl p-4"
+      style={{
+        borderWidth: 1,
+        borderColor: palette.border,
+        backgroundColor: palette.card,
+        shadowColor: isDark ? '#000000' : '#94A3B8',
+        shadowOpacity: isDark ? 0.25 : 0.12,
+        shadowRadius: 10,
+        shadowOffset: { width: 0, height: 4 },
+        elevation: 3,
+      }}>
+      <Ionicons name={icon} size={18} color={palette.primary} />
+      <Text className="mt-2 font-n-bold text-[10px] uppercase" style={{ color: palette.textMuted }}>
+        {label}
+      </Text>
+      <Text className="font-n-bold text-sm" style={{ color: palette.text }}>
+        {value}
+      </Text>
+    </View>
+  );
 }
 
 export function ProfileRow({ icon, label, value }: any) {
-    return (
-        <View className="mb-4 flex-row items-center rounded-xl bg-white p-5 border border-gray-100">
-            <View className="mr-4 h-12 w-12 items-center justify-center rounded-2xl bg-blue-50">
-                <Ionicons name={icon} size={20} color="#3b82f6" />
-            </View>
-            <View>
-                <Text className="text-xs font-bold uppercase text-gray-400">
-                    {label}
-                </Text>
-                <Text className="text-base font-semibold text-gray-900">
-                    {value}
-                </Text>
-            </View>
-        </View>
-    );
+  const { palette } = useTheme();
+  return (
+    <View
+      className="mb-4 flex-row items-center rounded-xl p-5"
+      style={{ backgroundColor: palette.card }}>
+      <View
+        className="mr-4 h-12 w-12 items-center justify-center rounded-2xl"
+        style={{ backgroundColor: palette.chip }}>
+        <Ionicons name={icon} size={20} color={palette.primary} />
+      </View>
+      <View>
+        <Text className="font-n-bold text-xs uppercase" style={{ color: palette.textMuted }}>
+          {label}
+        </Text>
+        <Text className="font-n-semibold text-base" style={{ color: palette.text }}>
+          {value}
+        </Text>
+      </View>
+    </View>
+  );
 }

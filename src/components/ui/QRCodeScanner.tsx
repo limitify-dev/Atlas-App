@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { View, Text, Pressable, StyleSheet, Dimensions, Image, Modal } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { Ionicons } from '@expo/vector-icons';
@@ -10,11 +10,11 @@ const SCAN_AREA_SIZE = width * 0.75;
 
 export default function QRCodeScanner({ isVisible, onClose, onScan }: any) {
     const [permission, requestPermission] = useCameraPermissions();
-    const [scanned, setScanned] = useState(false);
+    const scannedRef = useRef(false);
 
     useEffect(() => {
         if (isVisible) {
-            setScanned(false);
+            scannedRef.current = false;
             if (!permission?.granted) requestPermission();
         }
     }, [isVisible]);
@@ -51,8 +51,8 @@ export default function QRCodeScanner({ isVisible, onClose, onScan }: any) {
                         <View className="bg-black/20 p-4 rounded-[24px] mb-4 border border-white/20">
                             <Ionicons name='qr-code' size={28} color={"#FFFFFF"} />
                         </View>
-                        <Text className="text-gray-800 text-3xl font-black tracking-tight">Verify Pass</Text>
-                        <Text className="text-gray-500 text-base mt-2 px-10 text-center leading-5 font-medium">
+                        <Text className="text-gray-800 text-3xl font-n-black tracking-tight">Scan Card</Text>
+                        <Text className="text-gray-500 text-base mt-2 px-10 text-center leading-5 font-n-medium">
                             Position the code within the frame below
                         </Text>
                     </View>
@@ -74,8 +74,8 @@ export default function QRCodeScanner({ isVisible, onClose, onScan }: any) {
                                 style={StyleSheet.absoluteFill}
                                 facing="back"
                                 onBarcodeScanned={({ data }) => {
-                                    if (!scanned) {
-                                        setScanned(true);
+                                    if (!scannedRef.current) {
+                                        scannedRef.current = true;
                                         onScan(data);
                                     }
                                 }}
@@ -83,7 +83,7 @@ export default function QRCodeScanner({ isVisible, onClose, onScan }: any) {
                             />
                         ) : (
                             <View className="flex-1 items-center justify-center p-8">
-                                <Text className="text-white text-center font-bold">
+                                <Text className="text-white text-center font-n-bold">
                                     Camera access is required
                                 </Text>
                             </View>
@@ -99,7 +99,7 @@ export default function QRCodeScanner({ isVisible, onClose, onScan }: any) {
                         >
                             <Ionicons name="close" size={32} color="black" />
                         </Pressable>
-                        <Text className="text-black/60 font-black mt-4 uppercase tracking-[3px] text-[9px]">
+                        <Text className="text-black/60 font-n-black mt-4 uppercase tracking-[3px] text-[9px]">
                             Dismiss
                         </Text>
                     </View>

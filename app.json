@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "",
+    "name": "Atlas",
     "slug": "Atlas",
     "scheme": "com.limitify.app",
     "version": "1.0.0",
@@ -11,15 +11,24 @@
       "tsconfigPaths": true
     },
     "plugins": [
+      [
+        "expo-splash-screen",
+        {
+          "imageWidth": 120,
+          "resizeMode": "contain",
+          "backgroundColor": "#ffffff"
+        }
+      ],
       "expo-secure-store",
       "expo-router",
+      "expo-notifications",
       "@react-native-community/datetimepicker"
     ],
     "orientation": "portrait",
     "icon": "./assets/atlas-icon.png",
-    "userInterfaceStyle": "light",
+    "userInterfaceStyle": "automatic",
     "splash": {
-      "image": "./assets/atlas-icon.png",
+      "image": "./assets/atlas-icon-splash.png",
       "resizeMode": "contain",
       "backgroundColor": "#ffffff"
     },
@@ -29,16 +38,19 @@
     "ios": {
       "supportsTablet": true,
       "splash": {
-        "image": "./assets/atlas-icon.png",
+        "image": "./assets/atlas-icon-splash.png",
         "resizeMode": "contain",
         "backgroundColor": "#ffffff",
         "dark": {
-          "image": "./assets/atlas-icon.png",
+          "image": "./assets/atlas-icon-splash.png",
           "resizeMode": "contain",
           "backgroundColor": "#000000"
         }
       },
-      "bundleIdentifier": "com.limitify.Atlas"
+      "bundleIdentifier": "com.limitify.Atlas",
+      "entitlements": {
+        "aps-environment": "development"
+      }
     },
     "android": {
       "adaptiveIcon": {
@@ -46,16 +58,22 @@
         "backgroundColor": "#ffffff"
       },
       "splash": {
-        "image": "./assets/atlas-icon.png",
+        "image": "./assets/atlas-icon-splash.png",
         "resizeMode": "contain",
         "backgroundColor": "#ffffff",
         "dark": {
-          "image": "./assets/atlas-icon.png",
+          "image": "./assets/atlas-icon-splash.png",
           "resizeMode": "contain",
           "backgroundColor": "#000000"
         }
       },
       "package": "com.limitify.Atlas"
+    },
+    "extra": {
+      "eas": {
+        "projectId": "e49ebde0-b890-494f-91f1-87713f761fc2"
+      },
+      "router": {}
     }
   }
 }

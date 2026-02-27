@@ -26,7 +26,6 @@ export class AuthService {
       password,
     } as SignInRequest);
 
-
     // Store tokens and user data
     await Promise.all([
       AsyncStorage.setItemAsync(STORAGE_KEYS.TOKEN, response.data.accessToken),
@@ -37,6 +36,18 @@ export class AuthService {
     ]);
 
     return response.data.user;
+  }
+
+  static async changeDefaultPassword(
+    identifier: string,
+    currentPassword: string,
+    newPassword: string
+  ): Promise<void> {
+    await apiClient.post<{ message: string }>(API_ENDPOINTS.auth.changeDefaultPassword, {
+      identifier,
+      currentPassword,
+      newPassword,
+    });
   }
 
   /**
@@ -101,8 +112,7 @@ export class AuthService {
    */
   static async refreshUser(): Promise<User> {
     const response = await apiClient.get<User>(API_ENDPOINTS.auth.me);
-    
-    
+
     await AsyncStorage.setItemAsync(STORAGE_KEYS.USER, JSON.stringify(response.data));
     return response.data;
   }
@@ -117,17 +127,16 @@ export class AuthService {
       throw new Error('No refresh token available');
     }
 
-    const response = await apiClient.post<SignInResponse>(
-      API_ENDPOINTS.auth.refreshToken,
-      { refreshToken }
-    );
+    const response = await apiClient.post<SignInResponse>(API_ENDPOINTS.auth.refreshToken, {
+      refreshToken,
+    });
 
     // Store new tokens
     await AsyncStorage.setItemAsync(STORAGE_KEYS.TOKEN, response.data.accessToken);
     if (response.data.refreshToken) {
       await AsyncStorage.setItemAsync(STORAGE_KEYS.REFRESH_TOKEN, response.data.refreshToken);
     }
-    
+
     // Update user data if provided
     if (response.data.user) {
       await AsyncStorage.setItemAsync(STORAGE_KEYS.USER, JSON.stringify(response.data.user));

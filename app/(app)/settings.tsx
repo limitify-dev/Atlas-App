@@ -12,12 +12,12 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
-import * as Notifications from 'expo-notifications'; // Import Notifications
+import * as Notifications from 'expo-notifications';
+import { pushService } from '@/api/services/push.service';
+import { useTheme } from '@/context/ThemeContext';
 
 // Function to register for push notifications and handle permissions
 async function registerForPushNotificationsAsync() {
-  let token;
-
   if (Platform.OS === 'android') {
     await Notifications.setNotificationChannelAsync('default', {
       name: 'default',
@@ -37,16 +37,19 @@ async function registerForPushNotificationsAsync() {
 
   if (finalStatus !== 'granted') {
     Alert.alert('Permission Denied', 'You need to enable notifications in your device settings.');
-    return null; // Explicitly return null if permission denied
+    return null;
   }
 
-  // If you need the device token for push notifications to a backend
-  // token = (await Notifications.getExpoPushTokenAsync()).data;
-  // console.log(token);
+  // Get the Expo push token and register it with the backend
+  try {
+    const token = (await Notifications.getExpoPushTokenAsync()).data;
+    await pushService.registerToken(token, 'EXPO');
+  } catch (err) {
+    console.warn('Failed to register push token:', err);
+  }
 
   return finalStatus;
 }
-
 
 // Reusable Setting Row Component
 interface SettingsRowProps {
@@ -67,30 +70,49 @@ const SettingsRow: React.FC<SettingsRowProps> = ({
   onToggle,
   toggleValue,
   isLast,
-}) => (
-  <TouchableOpacity
-    onPress={onPress}
-    activeOpacity={onPress ? 0.7 : 1}
-    className={`flex-row items-center justify-between bg-white p-5 ${!isLast ? 'border-b border-gray-100' : ''
-      }`}
-  >
-    <View className="flex-row items-center">
-      <Ionicons name={icon} size={22} color="#4B5563" />
-      <Text className="ml-4 text-base font-medium text-gray-800">
-        {label}
-      </Text>
-    </View>
-    {toggle ? (
-      <Switch onValueChange={onToggle} value={toggleValue} trackColor={{ false: "#E5E7EB", true: "#3B82F6" }} thumbColor={toggleValue ? "#FFFFFF" : "#FFFFFF"} />
-    ) : (
-      <Ionicons name="chevron-forward" size={20} color="#9CA3AF" />
-    )}
-  </TouchableOpacity>
-);
+}) => {
+  const { palette } = useTheme();
+
+  return (
+    <TouchableOpacity
+      onPress={onPress}
+      activeOpacity={onPress ? 0.7 : 1}
+      className="flex-row items-center justify-between p-5"
+      style={!isLast ? { borderBottomWidth: 1, borderBottomColor: palette.border } : undefined}>
+      <View className="flex-row items-center">
+        <View
+          className="h-10 w-10 items-center justify-center rounded-xl"
+          style={{ backgroundColor: palette.chip }}>
+          <Ionicons name={icon} size={20} color={palette.primary} />
+        </View>
+        <Text className="ml-4 font-n-medium text-base" style={{ color: palette.text }}>
+          {label}
+        </Text>
+      </View>
+      {toggle ? (
+        <Switch
+          onValueChange={onToggle}
+          value={toggleValue}
+          trackColor={{ false: '#475569', true: palette.primary }}
+          thumbColor="#FFFFFF"
+        />
+      ) : (
+        <Ionicons name="chevron-forward" size={20} color={palette.textMuted} />
+      )}
+    </TouchableOpacity>
+  );
+};
 
 export default function Settings() {
-  const [darkMode, setDarkMode] = useState(false);
+  const { mode, isDark, setMode, palette } = useTheme();
+  const [darkMode, setDarkMode] = useState(isDark);
+  const [useSystemTheme, setUseSystemTheme] = useState(mode === 'system');
   const [notifications, setNotifications] = useState(false); // Initial state set to false, will be updated by useEffect
+
+  useEffect(() => {
+    setDarkMode(isDark);
+    setUseSystemTheme(mode === 'system');
+  }, [isDark, mode]);
 
   useEffect(() => {
     const checkNotificationStatus = async () => {
@@ -104,11 +126,18 @@ export default function Settings() {
     checkNotificationStatus();
   }, []); // Run once on mount
 
-
   const handleToggleDarkMode = (value: boolean) => {
     setDarkMode(value);
-    // TODO: Implement actual dark mode logic
-    console.log('Dark mode toggled:', value);
+    setMode(value ? 'dark' : 'light');
+  };
+
+  const handleToggleSystemTheme = (value: boolean) => {
+    setUseSystemTheme(value);
+    if (value) {
+      setMode('system');
+      return;
+    }
+    setMode(isDark ? 'dark' : 'light');
   };
 
   const handleToggleNotifications = async (value: boolean) => {
@@ -126,21 +155,39 @@ export default function Settings() {
   };
 
   return (
-    <SafeAreaView className="flex-1 bg-background">
-      <StatusBar barStyle="dark-content" />
+    <SafeAreaView className="flex-1" style={{ backgroundColor: palette.background }}>
+      <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
 
       {/* Header */}
-      <View className="flex-row items-center border-b border-gray-100 bg-white px-6 py-4">
-        <TouchableOpacity onPress={() => router.back()} className="rounded-xl bg-gray-100 p-2 mr-4">
-          <Ionicons name="arrow-back" size={22} color="black" />
+      <View className="flex-row items-center px-6 py-4" style={{ backgroundColor: palette.card }}>
+        <TouchableOpacity
+          onPress={() => router.back()}
+          className="mr-4 rounded-xl p-2"
+          style={{ backgroundColor: palette.cardSoft }}>
+          <Ionicons name="arrow-back" size={22} color={palette.text} />
         </TouchableOpacity>
-        <Text className="text-lg font-black text-gray-900\">Settings</Text>
+        <Text className="font-n-black text-lg" style={{ color: palette.text }}>
+          Settings
+        </Text>
       </View>
 
       <ScrollView showsVerticalScrollIndicator={false} className="mt-4 px-4">
         {/* General Settings */}
-        <View className="mb-6 rounded-xl border border-gray-100 bg-white shadow-sm shadow-gray-100">
-          <Text className="px-5 pt-4 text-xs font-bold uppercase tracking-widest text-gray-400">General</Text>
+        <View
+          className="mb-6 rounded-xl"
+          style={{ borderColor: palette.border, backgroundColor: palette.card }}>
+          <Text
+            className="px-5 pt-4 font-n-bold text-xs uppercase tracking-widest"
+            style={{ color: palette.textMuted }}>
+            General
+          </Text>
+          <SettingsRow
+            icon="phone-portrait-outline"
+            label="Use System Theme"
+            toggle
+            onToggle={handleToggleSystemTheme}
+            toggleValue={useSystemTheme}
+          />
           <SettingsRow
             icon="moon-outline"
             label="Dark Mode"
@@ -158,9 +205,20 @@ export default function Settings() {
           />
         </View>
 
-        {/* Account Settings (Placeholder - could link to profile sections) */}
-        <View className="mb-6 rounded-xl border border-gray-100 bg-white shadow-sm shadow-gray-100">
-          <Text className="px-5 pt-4 text-xs font-bold uppercase tracking-widest text-gray-400">Account</Text>
+        {/* Account Settings */}
+        <View
+          className="mb-6 rounded-xl"
+          style={{ borderColor: palette.border, backgroundColor: palette.card }}>
+          <Text
+            className="px-5 pt-4 font-n-bold text-xs uppercase tracking-widest"
+            style={{ color: palette.textMuted }}>
+            Account
+          </Text>
+          <SettingsRow
+            icon="person-outline"
+            label="Edit Profile"
+            onPress={() => router.push('/(dm-modal)/edit_profile')}
+          />
           <SettingsRow
             icon="language-outline"
             label="Language"
@@ -170,8 +228,14 @@ export default function Settings() {
         </View>
 
         {/* Legal & About */}
-        <View className="mb-6 rounded-xl border border-gray-100 bg-white shadow-sm shadow-gray-100">
-          <Text className="px-5 pt-4 text-xs font-bold uppercase tracking-widest text-gray-400">Legal & About</Text>
+        <View
+          className="mb-6 rounded-xl"
+          style={{ borderColor: palette.border, backgroundColor: palette.card }}>
+          <Text
+            className="px-5 pt-4 font-n-bold text-xs uppercase tracking-widest"
+            style={{ color: palette.textMuted }}>
+            Legal & About
+          </Text>
           <SettingsRow
             icon="document-text-outline"
             label="Privacy Policy"
@@ -184,7 +248,6 @@ export default function Settings() {
             isLast
           />
         </View>
-
 
         <View className="h-20" />
       </ScrollView>

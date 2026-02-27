@@ -14,6 +14,10 @@ export interface ApiResponse<T = any> {
   data: T;
   message?: string;
   status: number;
+  // Pagination metadata (optional)
+  total?: number;
+  page?: number;
+  limit?: number;
 }
 
 /**
@@ -22,6 +26,7 @@ export interface ApiResponse<T = any> {
 export interface ApiError {
   message: string;
   status: number;
+  code?: string;
   errors?: Record<string, string[]>;
 }
 
@@ -103,7 +108,7 @@ class ApiClient {
    */
   private async refreshAccessToken(): Promise<string> {
     const refreshToken = await this.getRefreshToken();
-    
+
     if (!refreshToken) {
       throw {
         message: 'No refresh token available',
@@ -133,7 +138,7 @@ class ApiClient {
 
       // Store new tokens
       await SecureStore.setItemAsync(STORAGE_KEYS.TOKEN, accessToken);
-      
+
       if (newRefreshToken) {
         await SecureStore.setItemAsync(STORAGE_KEYS.REFRESH_TOKEN, newRefreshToken);
       }
@@ -190,7 +195,6 @@ class ApiClient {
    * Handle unauthorized response by clearing auth and redirecting to sign in
    */
   private async handleUnauthorized(): Promise<void> {
-    
     await SecureStore.deleteItemAsync(STORAGE_KEYS.TOKEN);
     await SecureStore.deleteItemAsync(STORAGE_KEYS.REFRESH_TOKEN);
     await SecureStore.deleteItemAsync(STORAGE_KEYS.USER);
@@ -213,11 +217,33 @@ class ApiClient {
     }
 
     if (!response.ok) {
+      const resolvedMessage = Array.isArray(data.message)
+        ? data.message.join(', ')
+        : typeof data.message === 'string'
+          ? data.message
+          : data.message?.message || 'An error occurred';
+
       throw {
-        message: data.message || 'An error occurred',
+        message: resolvedMessage,
         status: response.status,
+        code: data.code || data.message?.code,
         errors: data.errors,
       } as ApiError;
+    }
+    const hasPaginationMetadata =
+      data.data !== undefined &&
+      (data.total !== undefined || data.page !== undefined || data.limit !== undefined);
+
+    if (hasPaginationMetadata) {
+      // Return paginated response with metadata
+      return {
+        data: data.data,
+        message: data.message,
+        status: response.status,
+        total: data.total,
+        page: data.page,
+        limit: data.limit,
+      };
     }
 
     return {
@@ -251,7 +277,6 @@ class ApiClient {
 
       // Handle 401 Unauthorized
       if (response.status === 401 && !_retry) {
-
         // If already refreshing, queue this request
         if (this.isRefreshing) {
           return new Promise<ApiResponse<T>>((resolve, reject) => {
@@ -378,13 +403,17 @@ class ApiClient {
   /**
    * Upload file (multipart/form-data)
    */
-  async upload<T>(endpoint: string, formData: FormData): Promise<ApiResponse<T>> {
+  async upload<T>(
+    endpoint: string,
+    formData: FormData,
+    method: 'POST' | 'PATCH' = 'POST'
+  ): Promise<ApiResponse<T>> {
     const headers = await this.createHeaders();
     // Remove Content-Type to let browser set it with boundary
     headers.delete('Content-Type');
 
     return this.request<T>(endpoint, {
-      method: 'POST',
+      method,
       headers,
       body: formData,
     });

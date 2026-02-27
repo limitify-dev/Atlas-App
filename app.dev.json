@@ -1,0 +1,69 @@
+{
+  "expo": {
+    "name": "Atlas (Dev)",
+    "slug": "Atlas",
+    "scheme": "com.limitify.app.dev",
+    "version": "1.0.0",
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "experiments": {
+      "tsconfigPaths": true
+    },
+    "plugins": [
+      [
+        "expo-splash-screen",
+        {
+          "imageWidth": 120,
+          "resizeMode": "contain",
+          "backgroundColor": "#ffffff"
+        }
+      ],
+      "expo-secure-store",
+      "expo-router",
+      "@react-native-community/datetimepicker"
+    ],
+    "orientation": "portrait",
+    "icon": "./assets/atlas-icon.png",
+    "userInterfaceStyle": "automatic",
+    "splash": {
+      "image": "./assets/atlas-icon-splash.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#ffffff"
+    },
+    "assetBundlePatterns": [
+      "**/*"
+    ],
+    "ios": {
+      "supportsTablet": true,
+      "splash": {
+        "image": "./assets/atlas-icon-splash.png",
+        "resizeMode": "contain",
+        "backgroundColor": "#ffffff",
+        "dark": {
+          "image": "./assets/atlas-icon-splash.png",
+          "resizeMode": "contain",
+          "backgroundColor": "#000000"
+        }
+      },
+      "bundleIdentifier": "com.limitify.Atlas.dev"
+    },
+    "android": {
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/atlas-icon.png",
+        "backgroundColor": "#ffffff"
+      },
+      "splash": {
+        "image": "./assets/atlas-icon-splash.png",
+        "resizeMode": "contain",
+        "backgroundColor": "#ffffff",
+        "dark": {
+          "image": "./assets/atlas-icon-splash.png",
+          "resizeMode": "contain",
+          "backgroundColor": "#000000"
+        }
+      },
+      "package": "com.limitify.Atlas.dev"
+    }
+  }
+}

@@ -11,8 +11,8 @@ export default function DetailRow({
 }) {
   return (
     <View className={`flex-row justify-between py-4 ${!last ? 'border-b border-gray-200/50' : ''}`}>
-      <Text className="font-bold text-gray-400">{label}</Text>
-      <Text className="font-black text-gray-900">{value}</Text>
+      <Text className="font-n-bold text-gray-400">{label}</Text>
+      <Text className="font-n-black text-gray-900">{value}</Text>
     </View>
   );
 }

@@ -1,0 +1,170 @@
+import { apiClient } from '../client';
+import { API_ENDPOINTS } from '../config';
+
+export interface Participant {
+  id: string;
+  name: string;
+  avatar: string | null;
+  role: string;
+  userType: string | null;
+  parent?: {
+    relationship: string | null;
+    children: {
+      student: {
+        firstName: string;
+      };
+    }[];
+  } | null;
+}
+
+export interface LastMessage {
+  id: string;
+  content: string;
+  type: string;
+  senderId: string;
+  senderName: string;
+  createdAt: string;
+  isRead?: boolean;
+}
+
+export interface Conversation {
+  id: string;
+  type: 'DIRECT' | 'GROUP' | 'CHANNEL';
+  name?: string | null;
+  description?: string | null;
+  avatar?: string | null;
+  isReadOnly?: boolean;
+  memberCount?: number;
+  members?: Participant[];
+  status: string;
+  lastMessageAt: string | null;
+  createdAt: string;
+  participant?: Participant;
+  lastMessage: LastMessage | null;
+  unreadCount: number;
+  isMuted: boolean;
+}
+
+export interface ChatMessage {
+  _id: string;
+  id: string;
+  conversationId: string;
+  senderId: string;
+  content: string;
+  type: string;
+  metadata: any;
+  createdAt: string;
+  updatedAt: string;
+  sender: {
+    id: string;
+    name: string;
+    avatar: string | null;
+  };
+  isRead?: boolean;
+}
+
+export interface Contact {
+  id: string;
+  name: string;
+  avatar: string | null;
+  role: string;
+  userType: string | null;
+  parent?: {
+    relationship: string | null;
+    children: {
+      student: {
+        firstName: string;
+      };
+    }[];
+  } | null;
+}
+
+export const chatService = {
+  async getConversations(page = 1, limit = 20) {
+    return apiClient.get<{
+      data: Conversation[];
+      meta: { total: number; page: number; limit: number; totalPages: number };
+    }>(API_ENDPOINTS.chat.conversations, { page, limit });
+  },
+
+  async createGroup(data: {
+    name: string;
+    description?: string;
+    participantIds: string[];
+    sectionId?: string;
+  }) {
+    return apiClient.post<Conversation>(API_ENDPOINTS.chat.groups, data);
+  },
+
+  async createSectionGroup(sectionId: string) {
+    return apiClient.post<Conversation>(API_ENDPOINTS.chat.sectionGroup, { sectionId });
+  },
+
+  async createChannel(data: { name: string; description?: string }) {
+    return apiClient.post<Conversation>(API_ENDPOINTS.chat.channels, data);
+  },
+
+  async getSchoolChannel() {
+    return apiClient.get<Conversation>(API_ENDPOINTS.chat.schoolChannel);
+  },
+
+  async addParticipants(groupId: string, participantIds: string[]) {
+    return apiClient.post<Conversation>(`${API_ENDPOINTS.chat.groups}/${groupId}/participants`, {
+      participantIds,
+    });
+  },
+
+  async removeParticipant(groupId: string, userId: string) {
+    return apiClient.delete(`${API_ENDPOINTS.chat.groups}/${groupId}/participants/${userId}`);
+  },
+
+  async getOrCreateConversation(participantId: string) {
+    return apiClient.post<Conversation>(API_ENDPOINTS.chat.conversations, {
+      participantId,
+    });
+  },
+
+  async getConversationById(conversationId: string) {
+    return apiClient.get<Conversation>(`${API_ENDPOINTS.chat.conversations}/${conversationId}`);
+  },
+
+  async getMessages(conversationId: string, cursor?: string, limit = 50) {
+    const params: Record<string, any> = { limit };
+    if (cursor) params.cursor = cursor;
+    return apiClient.get<{
+      data: ChatMessage[];
+      meta: { hasMore: boolean; nextCursor: string | null };
+    }>(`${API_ENDPOINTS.chat.conversations}/${conversationId}/messages`, params);
+  },
+
+  async sendMessage(conversationId: string, content: string, type = 'TEXT') {
+    return apiClient.post<ChatMessage>(
+      `${API_ENDPOINTS.chat.conversations}/${conversationId}/messages`,
+      { content, type }
+    );
+  },
+
+  async markAsRead(conversationId: string) {
+    return apiClient.patch(`${API_ENDPOINTS.chat.conversations}/${conversationId}/read`);
+  },
+
+  async getContacts() {
+    return apiClient.get<Contact[]>(API_ENDPOINTS.chat.contacts);
+  },
+
+  async getUnreadCount() {
+    return apiClient.get<{ unreadCount: number }>(API_ENDPOINTS.chat.unreadCount);
+  },
+
+  async registerPushToken(token: string, platform: 'EXPO' | 'FCM_WEB', deviceId?: string) {
+    return apiClient.post(API_ENDPOINTS.push.register, {
+      token,
+      platform,
+      deviceId,
+    });
+  },
+
+  async unregisterPushToken(token: string) {
+    return apiClient.delete(API_ENDPOINTS.push.unregister);
+  },
+};

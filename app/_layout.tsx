@@ -1,43 +1,67 @@
-// app/_layout.tsx
-// At the very top of app/_layout.tsx (or in a global init file)
-import { LogBox } from 'react-native';
-
-// Silence the specific deprecation warning from Expo Router / RN
-LogBox.ignoreLogs([
-  'SafeAreaView has been deprecated',
-  'SafeAreaView.*react-native-safe-area-context',
-  // Optional: silence more if needed
-  'ViewPropTypes will be removed',
-]);
-
 import { Stack, useRouter } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { useEffect } from 'react';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
+import { SocketProvider } from '@/context/SocketContext';
+import { ThemeProvider } from '@/context/ThemeContext';
+import { usePushNotifications } from '@/hooks/usePushNotifications';
 import '../global.css';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import {
+  useFonts,
+  Nunito_400Regular,
+  Nunito_500Medium,
+  Nunito_600SemiBold,
+  Nunito_700Bold,
+  Nunito_800ExtraBold,
+  Nunito_900Black,
+} from '@expo-google-fonts/nunito';
+import { Montserrat_900Black } from '@expo-google-fonts/montserrat';
 
 SplashScreen.preventAutoHideAsync();
 
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      retry: 2,
+      staleTime: 1000 * 2,
+    },
+  },
+});
 function RootLayout() {
   const { session, isLoading } = useAuth();
+  usePushNotifications();
+  const [fontsLoaded] = useFonts({
+    Nunito: Nunito_400Regular,
+    NunitoMedium: Nunito_500Medium,
+    NunitoSemiBold: Nunito_600SemiBold,
+    NunitoBold: Nunito_700Bold,
+    NunitoExtraBold: Nunito_800ExtraBold,
+    NunitoBlack: Nunito_900Black,
+    MontserratBlack: Montserrat_900Black,
+  });
 
   const router = useRouter();
 
   useEffect(() => {
-    if (isLoading) return;
+    if (isLoading || !fontsLoaded) return;
 
     if (!session) {
       router.replace('/(auth)/login');
     } else {
-      const role = session.user?.role === 'user' ? session.user?.userType : session.user?.role;
-
-      router.replace(`/(app)/(${role.toLowerCase()})`);
+      const role =
+        session.user?.role?.toLowerCase() === 'user' ? session.user?.userType : session.user?.role;
+      if (role?.toLowerCase() === 'parent') {
+        router.replace('/(app)/parent');
+      } else if (role) {
+        router.replace(`/(app)/(${role.toLowerCase()})`);
+      }
     }
     SplashScreen.hideAsync();
-  }, [session, isLoading]);
+  }, [session, isLoading, fontsLoaded]);
 
-  if (isLoading) {
+  if (isLoading || !fontsLoaded) {
     return null;
   }
 
@@ -50,8 +74,30 @@ function RootLayout() {
         <Stack.Screen
           name="(dm-modal)/student-detail"
           options={{
-            animation: 'fade', // or 'fade_from_bottom'
-            gestureEnabled: true, // iOS swipe-down to dismiss
+            animation: 'fade',
+            gestureEnabled: true,
+          }}
+        />
+        <Stack.Screen
+          name="(dm-modal)/chat"
+          options={{
+            animation: 'slide_from_right',
+            gestureEnabled: true,
+          }}
+        />
+        <Stack.Screen
+          name="(dm-modal)/contacts"
+          options={{
+            animation: 'slide_from_bottom',
+            gestureEnabled: true,
+          }}
+        />
+        <Stack.Screen
+          name="(dm-modal)/edit_profile"
+          options={{
+            presentation: 'modal',
+            animation: 'slide_from_bottom',
+            gestureEnabled: true,
           }}
         />
       </Stack>
@@ -62,7 +108,13 @@ function RootLayout() {
 export default function RootLayoutWithProvider() {
   return (
     <AuthProvider>
-      <RootLayout />
+      <QueryClientProvider client={queryClient}>
+        <ThemeProvider>
+          <SocketProvider>
+            <RootLayout />
+          </SocketProvider>
+        </ThemeProvider>
+      </QueryClientProvider>
     </AuthProvider>
   );
 }
