@@ -6,14 +6,14 @@ import {
   TouchableOpacity,
   RefreshControl,
   ActivityIndicator,
-  TextInput,
   StatusBar,
+  StyleSheet,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Ionicons, Feather } from '@expo/vector-icons';
-import { formatDistanceToNow } from 'date-fns';
+import { Ionicons } from '@expo/vector-icons';
+import { format } from 'date-fns';
 import {
   notificationsService,
   NotificationItem,
@@ -21,39 +21,101 @@ import {
 import { announcementsService } from '@/api/services/announcements.service';
 import { useTheme } from '@/context/ThemeContext';
 
+// ── Helpers ──
+const DAY = 86_400_000;
+
+function groupKey(createdAt?: string | null): string {
+  if (!createdAt) return 'Older';
+  const diff = Date.now() - new Date(createdAt).getTime();
+  if (diff < 7 * DAY) return 'Last 7 days';
+  if (diff < 30 * DAY) return 'Last 30 days';
+  return 'Older';
+}
+
+function shortTime(createdAt?: string | null): string {
+  if (!createdAt) return '';
+  try {
+    const diff = Date.now() - new Date(createdAt).getTime();
+    const days = Math.floor(diff / DAY);
+    if (days === 0) {
+      const h = Math.floor(diff / 3_600_000);
+      return h === 0 ? 'Just now' : `${h}h`;
+    }
+    if (days < 7) return `${days}d`;
+    return format(new Date(createdAt), 'MMM d');
+  } catch {
+    return '';
+  }
+}
+
+function notifMeta(item: NotificationItem): { icon: string; color: string } {
+  const type = String(item.type || '').toUpperCase();
+  if (type === 'ANNOUNCEMENT') return { icon: 'megaphone-outline', color: '#005EC4' };
+  if (type === 'LIBRARY_MISSING_INVOICE') return { icon: 'receipt-outline', color: '#F59E0B' };
+  if (type.includes('FINANCE') || type.includes('PAYMENT')) return { icon: 'card-outline', color: '#10B981' };
+  if (type.includes('ATTEND')) return { icon: 'calendar-outline', color: '#8B5CF6' };
+  if (type.includes('CONDUCT') || type.includes('DISCIPLINE')) return { icon: 'shield-outline', color: '#EF4444' };
+  return { icon: 'notifications-outline', color: '#64748B' };
+}
+
+const isAnnouncementNotification = (item: NotificationItem) => {
+  const type = String(item.type || '').toUpperCase();
+  const dataType = String(item.data?.type || '').toLowerCase();
+  return type === 'ANNOUNCEMENT' || dataType === 'announcement';
+};
+
+const isLibraryInvoiceNotification = (item: NotificationItem) => {
+  const type = String(item.type || '').toUpperCase();
+  const dataType = String(item.data?.type || '').toLowerCase();
+  return type === 'LIBRARY_MISSING_INVOICE' || dataType === 'library_missing_invoice';
+};
+
+// ── Types ──
+type ListItem =
+  | { kind: 'header'; label: string }
+  | { kind: 'row'; item: NotificationItem };
+
+const GROUP_ORDER = ['Last 7 days', 'Last 30 days', 'Older'];
+
 export default function ParentNotifications() {
   const { palette, isDark } = useTheme();
   const router = useRouter();
   const queryClient = useQueryClient();
-  const [search, setSearch] = useState('');
+  const insets = useSafeAreaInsets();
   const [refreshing, setRefreshing] = useState(false);
 
   const { data, isLoading } = useQuery({
     queryKey: ['parent', 'notifications'],
     queryFn: async () => (await notificationsService.getMyNotifications({ limit: 200 })).data,
-    refetchInterval: 10000,
+    refetchInterval: 10_000,
   });
 
   const notifications: NotificationItem[] = useMemo(
     () =>
-      (data?.notifications || []).filter((item) => {
-        const type = String(item.type || '').toUpperCase();
-        const dataType = String(item.data?.type || '').toLowerCase();
-        return type === 'ANNOUNCEMENT' || dataType === 'announcement';
-      }),
+      (data?.notifications || []).filter(
+        (item) => isAnnouncementNotification(item) || isLibraryInvoiceNotification(item),
+      ),
     [data?.notifications],
   );
+
   const unreadCount = notifications.filter((n) => !n.isRead).length;
 
-  const filtered = useMemo(() => {
-    const query = search.trim().toLowerCase();
-    if (!query) return notifications;
-    return notifications.filter(
-      (n) =>
-        (n.title || '').toLowerCase().includes(query) ||
-        (n.message || '').toLowerCase().includes(query),
-    );
-  }, [notifications, search]);
+  const listData: ListItem[] = useMemo(() => {
+    const grouped: Record<string, NotificationItem[]> = {};
+    for (const n of notifications) {
+      const key = groupKey(n.createdAt);
+      if (!grouped[key]) grouped[key] = [];
+      grouped[key].push(n);
+    }
+    const result: ListItem[] = [];
+    for (const label of GROUP_ORDER) {
+      if (grouped[label]?.length) {
+        result.push({ kind: 'header', label });
+        grouped[label].forEach((item) => result.push({ kind: 'row', item }));
+      }
+    }
+    return result;
+  }, [notifications]);
 
   const onRefresh = async () => {
     setRefreshing(true);
@@ -61,39 +123,32 @@ export default function ParentNotifications() {
     setRefreshing(false);
   };
 
-  const markAsRead = async (id: string) => {
-    await notificationsService.markAsRead(id);
-    await queryClient.invalidateQueries({ queryKey: ['parent', 'notifications'] });
-  };
-
-  const openAnnouncementFromNotification = async (item: NotificationItem) => {
-    const announcementId = String(item.data?.announcementId || '');
-    const title = String(item.data?.title || item.title || 'Announcement');
-    const content = String(item.data?.content || item.message || '');
-    const imageUrl = String(item.data?.imageUrl || '');
-    const ctaLabel = String(item.data?.ctaLabel || '');
-    const ctaType = String(item.data?.ctaType || '');
-    const ctaUrl = String(item.data?.ctaUrl || '');
-    const publishedAt = String(item.data?.publishedAt || item.createdAt || '');
-
+  const openNotification = async (item: NotificationItem) => {
     if (!item.isRead) {
-      await markAsRead(item.id);
+      await notificationsService.markAsRead(item.id);
+      await queryClient.invalidateQueries({ queryKey: ['parent', 'notifications'] });
     }
+
+    if (isLibraryInvoiceNotification(item)) {
+      router.push('/(app)/parent/financials' as any);
+      return;
+    }
+
+    const announcementId = String(item.data?.announcementId || '');
     if (announcementId) {
       void announcementsService.markAsRead(announcementId).catch(() => {});
     }
-
     router.push({
       pathname: '/(app)/parent/announcement-detail' as any,
       params: {
         id: announcementId,
-        title,
-        content,
-        imageUrl,
-        ctaLabel,
-        ctaType,
-        ctaUrl,
-        publishedAt,
+        title: String(item.data?.title || item.title || 'Announcement'),
+        content: String(item.data?.content || item.message || ''),
+        imageUrl: String(item.data?.imageUrl || ''),
+        ctaLabel: String(item.data?.ctaLabel || ''),
+        ctaType: String(item.data?.ctaType || ''),
+        ctaUrl: String(item.data?.ctaUrl || ''),
+        publishedAt: String(item.data?.publishedAt || item.createdAt || ''),
       },
     });
   };
@@ -103,142 +158,187 @@ export default function ParentNotifications() {
     await queryClient.invalidateQueries({ queryKey: ['parent', 'notifications'] });
   };
 
-  const dismissNotification = async (id: string) => {
-    await notificationsService.dismissNotification(id);
-    await queryClient.invalidateQueries({ queryKey: ['parent', 'notifications'] });
-  };
+  const getTitle = (item: NotificationItem) =>
+    item.title || (item.data?.title as string) || (item.data?.subject as string) || 'Notification';
 
-  const clearAll = async () => {
-    await notificationsService.clearAllNotifications();
-    await queryClient.invalidateQueries({ queryKey: ['parent', 'notifications'] });
-  };
-
-  const formatTime = (dateStr?: string | null) => {
-    if (!dateStr) return '';
-    try {
-      return formatDistanceToNow(new Date(dateStr), { addSuffix: true });
-    } catch {
-      return '';
-    }
-  };
-
-  const getTitle = (item: NotificationItem) => {
-    return (
-      item.title ||
-      (item.data?.title as string) ||
-      (item.data?.subject as string) ||
-      'Notification'
-    );
-  };
-
-  const getMessage = (item: NotificationItem) => {
-    return (
-      item.message ||
-      (item.data?.message as string) ||
-      (item.data?.body as string) ||
-      (item.data?.content as string) ||
-      ''
-    );
-  };
+  const getMessage = (item: NotificationItem) =>
+    item.message ||
+    (item.data?.message as string) ||
+    (item.data?.body as string) ||
+    (item.data?.content as string) ||
+    '';
 
   return (
-    <>
-      <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
-      <SafeAreaView className="flex-1" style={{ backgroundColor: palette.background }} edges={['top']}>
-        <View className="px-5 pb-3 pt-2" style={{ borderBottomWidth: 1, borderBottomColor: palette.border }}>
-          <View className="mb-3 flex-row items-center justify-between">
-            <View className="flex-row items-center">
-              <TouchableOpacity className="mr-3" onPress={() => router.back()}>
-                <Ionicons name="arrow-back" size={24} color={palette.text} />
-              </TouchableOpacity>
-              <View>
-                <Text className="font-header text-2xl" style={{ color: palette.text }}>Notifications</Text>
-                <Text className="text-xs" style={{ color: palette.textMuted }}>{unreadCount} unread</Text>
-              </View>
-            </View>
-            <View className="flex-row items-center gap-2">
-              <TouchableOpacity
-                className="rounded-full bg-blue-50 px-3 py-1.5"
-                onPress={markAll}>
-                <Text className="font-n-semibold text-xs text-blue-700">Mark all read</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                className="rounded-full bg-red-50 px-3 py-1.5"
-                onPress={clearAll}>
-                <Text className="font-n-semibold text-xs text-red-600">Clear all</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
+    <View style={[styles.root, { backgroundColor: palette.background }]}>
+      <StatusBar translucent backgroundColor="transparent" barStyle={isDark ? 'light-content' : 'dark-content'} />
 
-          <View className="flex-row items-center rounded-2xl px-4 py-2.5" style={{ backgroundColor: palette.cardSoft }}>
-            <Feather name="search" size={16} color={palette.textMuted} />
-            <TextInput
-              className="ml-2 flex-1 text-sm"
-              style={{ color: palette.text }}
-              value={search}
-              onChangeText={setSearch}
-              placeholder="Search notifications"
-              placeholderTextColor={palette.textMuted}
-            />
-            {search.length > 0 && (
-              <TouchableOpacity onPress={() => setSearch('')}>
-                <Ionicons name="close-circle" size={18} color={palette.textMuted} />
-              </TouchableOpacity>
-            )}
-          </View>
+      {/* ── Header ── */}
+      <View style={[styles.header, { paddingTop: insets.top + 10, borderBottomColor: palette.border }]}>
+        <TouchableOpacity onPress={() => router.back()} hitSlop={10} style={styles.backBtn}>
+          <Ionicons name="chevron-back" size={26} color={palette.text} />
+        </TouchableOpacity>
+
+        <View style={styles.headerTitle}>
+          <Text style={[styles.title, { color: palette.text }]}>Notifications</Text>
+          {unreadCount > 0 && (
+            <Text style={[styles.unreadBadge, { color: palette.textMuted }]}>{unreadCount} new</Text>
+          )}
         </View>
 
-        {isLoading ? (
-          <View className="flex-1 items-center justify-center">
-            <ActivityIndicator size="large" color={palette.primary} />
-          </View>
-        ) : (
-          <FlatList
-            data={filtered}
-            keyExtractor={(item) => item.id}
-            contentContainerStyle={{ padding: 16, paddingBottom: 120 }}
-            refreshControl={
-              <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#005ec4" />
+        {unreadCount > 0 && (
+          <TouchableOpacity onPress={markAll} hitSlop={8}>
+            <Text style={[styles.markAllBtn, { color: palette.primary }]}>Mark all read</Text>
+          </TouchableOpacity>
+        )}
+      </View>
+
+      {isLoading ? (
+        <View style={styles.loader}>
+          <ActivityIndicator size="large" color={palette.primary} />
+        </View>
+      ) : (
+        <FlatList
+          data={listData}
+          keyExtractor={(item, idx) =>
+            item.kind === 'header' ? `header-${item.label}` : item.item.id ?? String(idx)
+          }
+          contentContainerStyle={{ paddingBottom: insets.bottom + 100 }}
+          refreshControl={
+            <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={palette.primary} />
+          }
+          renderItem={({ item: listItem, index }) => {
+            if (listItem.kind === 'header') {
+              return (
+                <Text style={[styles.groupLabel, { color: palette.text }]}>
+                  {listItem.label}
+                </Text>
+              );
             }
-            renderItem={({ item }) => (
+
+            const { item } = listItem;
+            const { icon, color } = notifMeta(item);
+            const isLast = index === listData.length - 1 || listData[index + 1]?.kind === 'header';
+
+            return (
               <TouchableOpacity
-                className="mb-3 rounded-2xl border p-4"
-                style={{
-                  borderColor: item.isRead ? palette.border : isDark ? '#1D4ED8' : '#BFDBFE',
-                  backgroundColor: item.isRead ? palette.card : isDark ? '#0F1D42' : '#EFF6FF',
-                }}
-                onPress={() => openAnnouncementFromNotification(item)}>
-                <View className="mb-1 flex-row items-center justify-between">
-                  <Text className="font-n-bold flex-1 pr-2 text-sm" style={{ color: palette.text }}>
+                activeOpacity={0.6}
+                onPress={() => openNotification(item)}
+                style={[
+                  styles.row,
+                  !isLast && { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: palette.border },
+                ]}>
+                {/* Icon avatar */}
+                <View style={[styles.avatar, { backgroundColor: color + '18' }]}>
+                  <Ionicons name={icon as any} size={20} color={color} />
+                  {!item.isRead && <View style={styles.unreadDot} />}
+                </View>
+
+                {/* Text */}
+                <View style={styles.textBlock}>
+                  <Text style={[styles.rowTitle, { color: palette.text }]} numberOfLines={1}>
                     {getTitle(item)}
                   </Text>
-                  {!item.isRead && <View className="h-2.5 w-2.5 rounded-full bg-blue-500" />}
+                  {!!getMessage(item) && (
+                    <Text style={[styles.rowBody, { color: palette.textMuted }]} numberOfLines={2}>
+                      {getMessage(item)}
+                    </Text>
+                  )}
+                  <Text style={[styles.rowTime, { color: palette.textMuted }]}>
+                    {shortTime(item.createdAt)}
+                  </Text>
                 </View>
-                {!!getMessage(item) && (
-                  <Text className="font-n-regular text-sm" style={{ color: palette.textMuted }}>{getMessage(item)}</Text>
-                )}
-                <View className="mt-2 flex-row items-center justify-between">
-                  <Text className="text-xs" style={{ color: palette.textMuted }}>{formatTime(item.createdAt)}</Text>
-                  <TouchableOpacity
-                    onPress={(e) => {
-                      e.stopPropagation();
-                      dismissNotification(item.id);
-                    }}
-                    hitSlop={8}>
-                    <Ionicons name="trash-outline" size={16} color={palette.textMuted} />
-                  </TouchableOpacity>
-                </View>
+
+                {/* Chevron */}
+                <Ionicons name="chevron-forward" size={16} color={palette.textMuted} style={{ opacity: 0.5 }} />
               </TouchableOpacity>
-            )}
-            ListEmptyComponent={
-              <View className="items-center pt-16">
-                <Ionicons name="notifications-off-outline" size={40} color={palette.textMuted} />
-                <Text className="mt-3 font-n-semibold" style={{ color: palette.text }}>No notifications yet</Text>
-              </View>
-            }
-          />
-        )}
-      </SafeAreaView>
-    </>
+            );
+          }}
+          ListEmptyComponent={
+            <View style={styles.empty}>
+              <Ionicons name="notifications-off-outline" size={44} color={palette.textMuted} />
+              <Text style={[styles.emptyText, { color: palette.textMuted }]}>No notifications yet</Text>
+            </View>
+          }
+        />
+      )}
+    </View>
   );
 }
+
+const styles = StyleSheet.create({
+  root: { flex: 1 },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingBottom: 14,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  backBtn: { marginRight: 8 },
+  headerTitle: { flex: 1 },
+  title: {
+    fontFamily: 'Cabinet-Bold',
+    fontSize: 24,
+    letterSpacing: -0.5,
+  },
+  unreadBadge: {
+    fontFamily: 'Nunito',
+    fontSize: 12,
+    marginTop: 1,
+  },
+  markAllBtn: {
+    fontFamily: 'NunitoSemiBold',
+    fontSize: 13,
+  },
+  loader: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  groupLabel: {
+    fontFamily: 'NunitoBold',
+    fontSize: 15,
+    paddingHorizontal: 20,
+    paddingTop: 24,
+    paddingBottom: 6,
+  },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+  },
+  avatar: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 14,
+  },
+  unreadDot: {
+    position: 'absolute',
+    top: 2,
+    right: 2,
+    width: 9,
+    height: 9,
+    borderRadius: 5,
+    backgroundColor: '#005EC4',
+    borderWidth: 1.5,
+    borderColor: 'white',
+  },
+  textBlock: { flex: 1, marginRight: 8 },
+  rowTitle: {
+    fontFamily: 'NunitoBold',
+    fontSize: 14,
+    marginBottom: 2,
+  },
+  rowBody: {
+    fontFamily: 'Nunito',
+    fontSize: 13,
+    lineHeight: 18,
+    marginBottom: 4,
+  },
+  rowTime: {
+    fontFamily: 'Nunito',
+    fontSize: 12,
+  },
+  empty: { alignItems: 'center', paddingTop: 80, gap: 12 },
+  emptyText: { fontFamily: 'NunitoSemiBold', fontSize: 15 },
+});

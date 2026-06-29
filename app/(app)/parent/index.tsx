@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useEffect, useState, useCallback } from 'react';
+import React, { useMemo, useCallback, useState, useRef, useEffect } from 'react';
 import {
   View,
   Text,
@@ -6,832 +6,866 @@ import {
   StatusBar,
   TouchableOpacity,
   StyleSheet,
-  FlatList,
-  Dimensions,
-  NativeSyntheticEvent,
-  NativeScrollEvent,
-  Linking,
-  type ImageSourcePropType,
+  ActivityIndicator,
+  Animated,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons, Feather } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { BlurView } from 'expo-blur';
+import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { format } from 'date-fns';
-import { LinearGradient } from 'expo-linear-gradient';
 import { useParentChildren } from '@/hooks/useParentChildren';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueries } from '@tanstack/react-query';
 import { announcementsService, Announcement } from '@/api/services/announcements.service';
 import { notificationsService } from '@/api/services/notifications.service';
+import { parentService } from '@/api/services/parent.service';
+import { AttendanceService } from '@/api/services/attendance.service';
+import { ConductService } from '@/api/services/conduct.service';
+import { academicsService, AcademicResourceItem } from '@/api/services/academics.service';
+import { useAuth } from '@/context/AuthContext';
 import { useTheme } from '@/context/ThemeContext';
-import parentingImage from '../../../assets/parenting.png';
-import {
-  CachedImage as Image,
-  CachedImageBackground as ImageBackground,
-  prefetchImageUris,
-} from '@/components/ui/CachedImage';
+import { CachedImage as Image } from '@/components/ui/CachedImage';
 
-const { width } = Dimensions.get('window');
-const BANNER_GAP = 12;
-const BANNER_WIDTH = width - 48;
+const NODE_W = 158;
 
-type BannerItem = {
-  id: string;
-  announcementId?: string;
-  title: string;
-  content: string;
-  imageUrl?: string | null;
-  imageSource?: ImageSourcePropType;
-  imageKey?: string;
-  ctaLabel?: string | null;
-  ctaType?: string | null;
-  ctaUrl?: string | null;
-  publishedAt?: string;
+const CHILD_ACCENTS = ['#005EC4', '#10B981', '#F59E0B', '#8B5CF6', '#EC4899'];
+const TL_COLORS = { exam: '#F59E0B', assignment: '#3B82F6' } as const;
+const TL_ICONS = { exam: 'document-text-outline', assignment: 'book-outline' } as const;
+
+type AttKey = 'PRESENT' | 'LATE' | 'ABSENT' | 'EXCUSED' | 'NONE';
+const ATT: Record<AttKey, { color: string; bg: string; darkBg: string; label: string }> = {
+  PRESENT: { color: '#10B981', bg: '#ECFDF5', darkBg: '#052e16', label: 'Present' },
+  LATE: { color: '#F59E0B', bg: '#FFFBEB', darkBg: '#422006', label: 'Late' },
+  ABSENT: { color: '#EF4444', bg: '#FEF2F2', darkBg: '#450a0a', label: 'Absent' },
+  EXCUSED: { color: '#3B82F6', bg: '#EFF6FF', darkBg: '#0c1a3d', label: 'Excused' },
+  NONE: { color: '#94A3B8', bg: '#F8FAFC', darkBg: '#1e293b', label: '—' },
 };
 
-type AnnouncementNotification = {
-  id: string;
-  announcementId: string;
-  title: string;
-  content: string;
-  imageUrl?: string;
-  ctaLabel?: string;
-  ctaType?: string;
-  ctaUrl?: string;
-  publishedAt?: string;
-  time: string;
-};
+const UPCOMING_EVENTS = [
+  {
+    image: 'https://images.unsplash.com/photo-1571019613454-1cb2f99b2d8b?w=800&q=80',
+    title: 'Sports Day',
+    time: '8:00 AM',
+    location: 'School Grounds',
+    date: 'JUN 8',
+    year: '2026',
+    isPast: false,
+    description: 'Annual inter-house athletics. Parents welcome — bring sun hats!',
+  },
+  {
+    image: 'https://images.unsplash.com/photo-1523580494863-6f3031224c94?w=800&q=80',
+    title: 'Parent-Teacher Day',
+    time: '2:00 PM',
+    location: 'Block A — Classrooms',
+    date: 'JUN 10',
+    year: '2026',
+    isPast: false,
+    description: "Book your 20-min slot to meet your child's class teacher.",
+  },
+  {
+    image: 'https://images.unsplash.com/photo-1513364776144-60967b0f800f?w=800&q=80',
+    title: 'Art & Culture Night',
+    time: '4:00 PM',
+    location: 'Main Hall',
+    date: 'JUN 11',
+    year: '2026',
+    isPast: false,
+    description: 'Students showcase paintings, sculptures and live performances.',
+  },
+];
+
+function rateColor(r: number | null) {
+  if (r == null) return '#94A3B8';
+  return r >= 90 ? '#10B981' : r >= 80 ? '#F59E0B' : '#EF4444';
+}
+
+function eventWhen(dateStr?: string | null): string {
+  if (!dateStr) return '';
+  try {
+    const d = new Date(String(dateStr));
+    d.setHours(0, 0, 0, 0);
+    const t = new Date();
+    t.setHours(0, 0, 0, 0);
+    const diff = Math.round((d.getTime() - t.getTime()) / 86_400_000);
+    if (diff < 0) return format(d, 'MMM d');
+    if (diff === 0) return 'Today';
+    if (diff === 1) return 'Tomorrow';
+    if (diff <= 6) return `In ${diff} days`;
+    return format(d, 'MMM d');
+  } catch {
+    return '';
+  }
+}
+
+function timeAgo(d?: string | null) {
+  if (!d) return '';
+  const h = Math.floor((Date.now() - new Date(d).getTime()) / 3_600_000);
+  if (h < 1) return 'Just now';
+  if (h < 24) return `${h}h ago`;
+  return '' + format(new Date(d), 'MMM d, yyyy');
+}
+
+const TOPBAR_INNER_HEIGHT = 52;
 
 export default function ParentHome() {
   const router = useRouter();
   const { isDark, palette } = useTheme();
+  const { session } = useAuth();
+  const insets = useSafeAreaInsets();
+  const headerHeight = insets.top + TOPBAR_INNER_HEIGHT;
+
+  const scrollY = useRef(0);
+  const barVisible = useRef(true);
+  const topBarTranslate = useRef(new Animated.Value(0)).current;
+
+  const handleScroll = useCallback(
+    (e: any) => {
+      const y: number = e.nativeEvent.contentOffset.y;
+      const delta = y - scrollY.current;
+      scrollY.current = y;
+
+      if (delta > 6 && y > headerHeight && barVisible.current) {
+        barVisible.current = false;
+        Animated.spring(topBarTranslate, {
+          toValue: -headerHeight,
+          useNativeDriver: true,
+          bounciness: 0,
+        }).start();
+      } else if (delta < -4 && !barVisible.current) {
+        barVisible.current = true;
+        Animated.spring(topBarTranslate, {
+          toValue: 0,
+          useNativeDriver: true,
+          bounciness: 4,
+        }).start();
+      }
+    },
+    [headerHeight, topBarTranslate]
+  );
   const { data: children = [] } = useParentChildren();
-  const bannerListRef = useRef<FlatList<BannerItem>>(null);
-  const [bannerIndex, setBannerIndex] = useState(0);
+
+  const firstName = useMemo(() => (session?.user?.name ?? '').split(' ')[0] || 'there', [session]);
+  const userAvatar = session?.user?.avatar ?? null;
+  const [showOutstandingAlert, setShowOutstandingAlert] = useState(false);
+
   const { data: announcementsData } = useQuery({
     queryKey: ['parent', 'announcements'],
-    queryFn: async () => (await announcementsService.getMyAnnouncements({ limit: 20 })).data,
-    refetchInterval: 15000,
+    queryFn: () => announcementsService.getMyAnnouncements({ limit: 10 }).then((r) => r.data),
+    refetchInterval: 30_000,
   });
   const { data: notificationsData } = useQuery({
     queryKey: ['parent', 'notifications'],
-    queryFn: async () => (await notificationsService.getMyNotifications({ limit: 5 })).data,
-    refetchInterval: 10000,
+    queryFn: () => notificationsService.getMyNotifications({ limit: 5 }).then((r) => r.data),
+    refetchInterval: 15_000,
+  });
+  const { data: financialsData } = useQuery({
+    queryKey: ['parent', 'financials-strip'],
+    queryFn: () => parentService.getMyFinancials({ status: 'UNPAID' }),
+    staleTime: 60_000,
+  });
+
+  useEffect(() => {
+    if (financialsData?.summary?.outstanding > 0) {
+      setShowOutstandingAlert(true);
+    }
+  }, [financialsData?.summary?.outstanding]);
+
+  const childQueries = useQueries({
+    queries: children.map((child) => ({
+      queryKey: ['parent', 'home', child.id],
+      queryFn: async () => {
+        const today = format(new Date(), 'yyyy-MM-dd');
+        const [ana, rec, pts, exams, asgns] = await Promise.allSettled([
+          AttendanceService.getStudentAnalytics(child.id, { period: 'term' }),
+          AttendanceService.getAttendanceRecords({ studentId: child.id, date: today, limit: 3 }),
+          ConductService.getStudentPoints(child.id),
+          academicsService.getExamSchedule({ studentId: child.id, limit: 5 }),
+          academicsService.getAssignments({ studentId: child.id, limit: 5 }),
+        ]);
+        const record =
+          rec.status === 'fulfilled'
+            ? (rec.value.data.find((r) => r.studentId === child.id) ?? rec.value.data[0] ?? null)
+            : null;
+        return {
+          attendanceRate: ana.status === 'fulfilled' ? (ana.value?.attendanceRate ?? null) : null,
+          todayStatus: (record?.status ?? 'NONE') as AttKey,
+          checkInTime: record?.checkInTime ?? null,
+          behaviorPoints: pts.status === 'fulfilled' ? (pts.value?.currentPoints ?? null) : null,
+          upcomingExams: (exams.status === 'fulfilled'
+            ? exams.value
+            : []) as AcademicResourceItem[],
+          upcomingAssignments: (asgns.status === 'fulfilled'
+            ? asgns.value
+            : []) as AcademicResourceItem[],
+        };
+      },
+      staleTime: 30_000,
+      refetchInterval: 60_000,
+      enabled: !!child.id,
+    })),
   });
 
   const announcements: Announcement[] = useMemo(
     () => (Array.isArray(announcementsData) ? announcementsData : []),
     [announcementsData]
   );
+  const activeAnn = useMemo(
+    () => announcements.filter((a) => a.status === 'ACTIVE'),
+    [announcements]
+  );
 
-  const bannerItems: BannerItem[] = useMemo(() => {
-    const parentAnnouncements = announcements
-      .filter((a) => a.status === 'ACTIVE')
-      .map((a) => ({
-        id: a.id,
-        announcementId: a.id,
-        title: a.title,
-        content: a.content,
-        imageUrl: a.imageUrl,
-        ctaLabel: a.ctaLabel,
-        ctaType: a.ctaType,
-        ctaUrl: a.ctaUrl,
-        publishedAt: a.publishedAt,
-      }));
+  const unreadCount = useMemo(
+    () =>
+      (notificationsData?.notifications ?? []).filter((n) => {
+        const t = String(n.type ?? '').toUpperCase();
+        const dt = String((n.data as Record<string, unknown> | null)?.type ?? '').toLowerCase();
+        return (
+          (t === 'ANNOUNCEMENT' ||
+            dt === 'announcement' ||
+            t === 'LIBRARY_MISSING_INVOICE' ||
+            dt === 'library_missing_invoice') &&
+          !n.isRead
+        );
+      }).length,
+    [notificationsData?.notifications]
+  );
 
-    if (parentAnnouncements.length > 0) return parentAnnouncements;
+  const outstanding = financialsData?.summary?.outstanding ?? 0;
+  const summaryCurrency = financialsData?.summary?.currency || 'USD';
 
-    return [
-      {
-        id: 'default-parenting-tip',
-        announcementId: '',
-        imageKey: 'parenting-default',
-        title: 'Positive Parenting Tips',
-        content:
-          'Consistent routines and open conversations improve student confidence and classroom performance.',
-        imageSource: parentingImage,
-      },
-    ];
-  }, [announcements]);
-
-  useEffect(() => {
-    prefetchImageUris([
-      ...bannerItems.map((item) => item.imageUrl),
-      ...children.map(
-        (child) =>
-          (child as { photoUrl?: string | null; avatar?: string | null })?.photoUrl ||
-          (child as { photoUrl?: string | null; avatar?: string | null })?.avatar ||
-          null
-      ),
-    ]);
-  }, [bannerItems, children]);
-
-  useEffect(() => {
-    if (bannerItems.length <= 1) return;
-
-    const timer = setInterval(() => {
-      const next = (bannerIndex + 1) % bannerItems.length;
-      bannerListRef.current?.scrollToOffset({
-        offset: next * (BANNER_WIDTH + BANNER_GAP),
-        animated: true,
-      });
-      setBannerIndex(next);
-    }, 5500);
-
-    return () => clearInterval(timer);
-  }, [bannerIndex, bannerItems.length]);
-
-  const updates: AnnouncementNotification[] = useMemo(() => {
-    const notificationUpdates =
-      notificationsData?.notifications
-        ?.filter((n) => {
-          const type = String(n.type || '').toUpperCase();
-          const dataType = String(
-            (n.data as Record<string, unknown> | null)?.type || ''
-          ).toLowerCase();
-          return type === 'ANNOUNCEMENT' || dataType === 'announcement';
-        })
-        .slice(0, 3)
-        .map((n) => {
-          const data = (n.data || {}) as Record<string, unknown>;
-          const announcementId = String(data.announcementId || '');
-          return {
-            id: n.id,
-            announcementId,
-            title: String(data.title || n.title || 'Announcement'),
-            content: String(data.content || n.message || ''),
-            imageUrl: String(data.imageUrl || ''),
-            ctaLabel: String(data.ctaLabel || ''),
-            ctaType: String(data.ctaType || ''),
-            ctaUrl: String(data.ctaUrl || ''),
-            publishedAt: String(data.publishedAt || n.createdAt || ''),
-            time: formatDistanceSafe(n.createdAt),
-          };
-        }) || [];
-
-    return notificationUpdates;
-  }, [notificationsData?.notifications]);
-
-  const announcementUnreadCount = useMemo(() => {
-    const list = notificationsData?.notifications || [];
-    return list.filter((n) => {
-      const type = String(n.type || '').toUpperCase();
-      const dataType = String((n.data as Record<string, unknown> | null)?.type || '').toLowerCase();
-      return (type === 'ANNOUNCEMENT' || dataType === 'announcement') && !n.isRead;
-    }).length;
-  }, [notificationsData?.notifications]);
-
-  const greetingMeta = useMemo(() => {
-    const hour = new Date().getHours();
-
-    if (hour >= 5 && hour < 12) {
-      return { text: 'Good Morning', icon: 'sunrise' as const, color: '#f59e0b' };
-    }
-    if (hour >= 12 && hour < 17) {
-      return { text: 'Good Afternoon', icon: 'sun' as const, color: '#fbbf24' };
-    }
-    if (hour >= 17 && hour < 19) {
-      return { text: 'Good Evening', icon: 'sunset' as const, color: '#fb923c' };
-    }
-    return { text: 'Good Night', icon: 'moon' as const, color: '#6366f1' };
-  }, []);
-
-  const latestUpdateTime = useMemo(() => {
-    if (!updates.length) return 'No recent updates';
-    return updates[0].time || 'Just now';
-  }, [updates]);
-
-  const navigateToDetail = useCallback(
-    (item: BannerItem) => {
-      if (item.announcementId) {
-        void announcementsService.markAsRead(item.announcementId).catch(() => {});
+  const attentionItems = useMemo(() => {
+    const items: { id: string; icon: string; color: string; msg: string; route: string }[] = [];
+    children.forEach((child, idx) => {
+      const status = childQueries[idx]?.data?.todayStatus;
+      const name = child.firstName || child.fullName.split(' ')[0];
+      if (status === 'ABSENT') {
+        items.push({
+          id: `absent-${child.id}`,
+          icon: 'close-circle',
+          color: '#EF4444',
+          msg: `${name} is absent today`,
+          route: `/(app)/parent/academics/student`,
+        });
+      } else if (status === 'LATE') {
+        items.push({
+          id: `late-${child.id}`,
+          icon: 'time',
+          color: '#F59E0B',
+          msg: `${name} arrived late today`,
+          route: `/(app)/parent/academics/student`,
+        });
       }
+    });
+
+    if (outstanding > 0) {
+      items.push({
+        id: 'outstanding-invoices',
+        icon: 'card-outline',
+        color: '#EF4444',
+        msg: `${Math.round(outstanding).toLocaleString()} ${summaryCurrency} in unpaid invoices`,
+        route: '/(app)/parent/financials',
+      });
+    }
+
+    return items;
+  }, [children, childQueries, outstanding, summaryCurrency]);
+
+  const timelineItems = useMemo(() => {
+    const all: {
+      id: string;
+      kind: 'exam' | 'assignment';
+      title: string;
+      date: string | null;
+      when: string;
+      childName: string;
+      accent: string;
+    }[] = [];
+
+    children.forEach((child, idx) => {
+      const data = childQueries[idx]?.data;
+      const name = child.firstName || child.fullName.split(' ')[0];
+      const accent = CHILD_ACCENTS[idx % CHILD_ACCENTS.length];
+
+      (data?.upcomingExams ?? []).forEach((e) => {
+        const d = e.examDate ?? e.date;
+        if (!d) return;
+        all.push({
+          id: `exam-${e.id}-${child.id}`,
+          kind: 'exam',
+          title: String(e.title ?? 'Exam'),
+          date: String(d),
+          when: eventWhen(String(d)),
+          childName: name,
+          accent,
+        });
+      });
+      (data?.upcomingAssignments ?? []).forEach((a) => {
+        const d = a.dueDate ?? a.date;
+        if (!d) return;
+        all.push({
+          id: `asgn-${a.id}-${child.id}`,
+          kind: 'assignment',
+          title: String(a.title ?? 'Assignment'),
+          date: String(d),
+          when: eventWhen(String(d)),
+          childName: name,
+          accent,
+        });
+      });
+    });
+
+    const todayStart = new Date().setHours(0, 0, 0, 0);
+    return all
+      .sort((a, b) => new Date(a.date!).getTime() - new Date(b.date!).getTime())
+      .filter((i) => new Date(i.date!).setHours(0, 0, 0, 0) >= todayStart)
+      .slice(0, 5);
+  }, [children, childQueries]);
+
+  const navigateToAnn = useCallback(
+    (ann: Announcement) => {
+      void announcementsService.markAsRead(ann.id).catch(() => {});
       router.push({
         pathname: '/(app)/parent/announcement-detail' as any,
         params: {
-          id: item.announcementId || item.id,
-          title: item.title,
-          content: item.content,
-          imageUrl: item.imageUrl || '',
-          imageKey: item.imageKey || '',
-          ctaLabel: item.ctaLabel || '',
-          ctaType: item.ctaType || '',
-          ctaUrl: item.ctaUrl || '',
-          publishedAt: item.publishedAt || '',
+          id: ann.id,
+          title: ann.title,
+          content: ann.content,
+          imageUrl: ann.imageUrl ?? '',
+          imageKey: '',
+          ctaLabel: ann.ctaLabel ?? '',
+          ctaType: ann.ctaType ?? '',
+          ctaUrl: ann.ctaUrl ?? '',
+          publishedAt: ann.publishedAt ?? '',
         },
       });
     },
     [router]
   );
 
-  const handleBannerAction = useCallback(
-    async (item: BannerItem) => {
-      if (item.ctaType === 'BOOK_SESSION') {
-        router.push('/(app)/parent/communication' as any);
-        return;
-      }
-
-      if (item.ctaType === 'CHAT_TEACHER') {
-        router.push('/(dm-modal)/contacts' as any);
-        return;
-      }
-
-      if ((item.ctaType === 'OPEN_URL' || item.ctaUrl) && item.ctaUrl) {
-        const canOpen = await Linking.canOpenURL(item.ctaUrl);
-        if (canOpen) {
-          await Linking.openURL(item.ctaUrl);
-        }
-        return;
-      }
-
-      router.push('/(app)/parent/communication' as any);
-    },
-    [router]
-  );
-
-  const updateBannerIndexFromOffset = (offsetX: number) => {
-    const nextIndex = Math.round(offsetX / (BANNER_WIDTH + BANNER_GAP));
-    setBannerIndex((prev) => (prev === nextIndex ? prev : nextIndex));
-  };
-
-  const onBannerScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-    const offsetX = event.nativeEvent.contentOffset.x;
-    updateBannerIndexFromOffset(offsetX);
-  };
-
-  const onBannerScrollEnd = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-    const offsetX = event.nativeEvent.contentOffset.x;
-    updateBannerIndexFromOffset(offsetX);
-  };
-
-  const renderBanner = ({ item }: { item: BannerItem }) => (
-    <View style={styles.bannerSlide}>
-      {/** Supports both remote banner URLs and local fallback asset image. */}
-      {(() => {
-        const bannerImageSource: ImageSourcePropType | undefined =
-          item.imageSource || (item.imageUrl ? { uri: item.imageUrl } : undefined);
-        return (
-          <TouchableOpacity
-            activeOpacity={0.92}
-            onPress={() => navigateToDetail(item)}
-            style={styles.bannerCard}>
-            {bannerImageSource ? (
-              <ImageBackground
-                source={bannerImageSource}
-                style={styles.bannerBgImage}
-                imageStyle={styles.bannerBgImageRadius}>
-                <View style={styles.bannerOverlayDark} />
-                <LinearGradient
-                  colors={['rgba(0,0,0,0.15)', 'rgba(0,0,0,0.75)']}
-                  style={styles.bannerGradient}>
-                  <BannerCardOverlay item={item} onCtaPress={() => handleBannerAction(item)} />
-                </LinearGradient>
-              </ImageBackground>
-            ) : (
-              <LinearGradient
-                colors={['#0f766e', '#0b4f8a']}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-                style={styles.bannerGradient}>
-                <BannerCardOverlay item={item} onCtaPress={() => handleBannerAction(item)} />
-              </LinearGradient>
-            )}
-          </TouchableOpacity>
-        );
-      })()}
-    </View>
-  );
-
   return (
-    <SafeAreaView className="flex-1" style={{ backgroundColor: palette.background }}>
-      <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
-
-      <View className="flex-row items-center justify-between px-6 pb-2 pt-4">
-        <View className="flex-1">
-          <Text className="font-header text-2xl" style={{ color: palette.text }}>
-            Atlas
-          </Text>
-          <Text
-            className="mt-0.5 font-n-semibold text-xs uppercase tracking-widest"
-            style={{ color: palette.textMuted }}>
-            {format(new Date(), 'EEEE, MMMM d, yyyy')}
-          </Text>
-          <View className="mt-2 flex-row items-center">
-            <Feather name={greetingMeta.icon} size={20} color={greetingMeta.color} />
-            <Text className="ml-2 font-n-bold text-xl" style={{ color: palette.text }}>
-              {greetingMeta.text}
-            </Text>
-          </View>
-          <Text className="mt-0.5 font-n-medium text-xs" style={{ color: palette.textMuted }}>
-            Last update: {latestUpdateTime}
-          </Text>
-        </View>
-
-        <TouchableOpacity
-          className="ml-3 h-10 w-10 items-center justify-center rounded-full"
-          style={{ backgroundColor: palette.cardSoft }}
-          onPress={() => router.push('/(app)/parent/notifications' as any)}>
-          <Ionicons name="notifications-outline" size={22} color={palette.text} />
-          {announcementUnreadCount > 0 && (
-            <View className="absolute right-1 top-1 min-w-[16px] rounded-full bg-red-500 px-1">
-              <Text className="text-center font-n-bold text-[9px] text-white">
-                {announcementUnreadCount > 9 ? '9+' : announcementUnreadCount}
-              </Text>
-            </View>
-          )}
-        </TouchableOpacity>
-      </View>
+    <View style={{ flex: 1, backgroundColor: palette.background }}>
+      <StatusBar
+        translucent
+        backgroundColor="transparent"
+        barStyle={isDark ? 'light-content' : 'dark-content'}
+      />
 
       <ScrollView
-        className="flex-1"
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ paddingBottom: 120 }}>
-        <View className="mt-4 px-6">
-          <Text className="mb-3 font-n-black text-lg" style={{ color: palette.text }}>
-            Quick Actions
-          </Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-            <QuickActionChip
-              label="Academics"
-              icon="school-outline"
-              color="#005ec4"
-              onPress={() => router.push('/(app)/parent/academics' as any)}
-            />
-            <QuickActionChip
-              label="Financials"
-              icon="wallet-outline"
-              color="#0f766e"
-              onPress={() => router.push('/(app)/parent/financials' as any)}
-            />
-            <QuickActionChip
-              label="Atlas Connect"
-              icon="chatbubble-ellipses-outline"
-              color="#7c3aed"
-              onPress={() => router.push('/(app)/parent/communication' as any)}
-            />
-            <QuickActionChip
-              label="Notifications"
-              icon="notifications-outline"
-              color="#f59e0b"
-              onPress={() => router.push('/(app)/parent/notifications' as any)}
-            />
-          </ScrollView>
-        </View>
-
-        <View className="mt-6 px-6">
-          <Text className="mb-4 font-n-black text-lg" style={{ color: palette.text }}>
-            {children.length === 1 ? 'My Child' : 'My Children'}
-          </Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-            {children.map((child) => (
-              <ChildSummaryCard
-                key={child.id}
-                name={child.fullName || child.firstName}
-                section={child.section?.name || child.grade?.name || ''}
-                img={child.photoUrl || null}
-                onPress={() =>
-                  router.push({
-                    pathname: '/(app)/parent/academics/student',
-                    params: { studentId: child.id },
-                  } as any)
-                }
-              />
-            ))}
+        scrollEventThrottle={16}
+        onScroll={handleScroll}
+        contentContainerStyle={{ paddingTop: headerHeight, paddingBottom: 120 }}>
+        {attentionItems.length > 0 && (
+          <View style={styles.section}>
+            <View
+              style={[
+                styles.alertCard,
+                {
+                  backgroundColor: isDark ? 'rgba(239,68,68,0.08)' : '#FFF5F5',
+                  borderColor: isDark ? '#7f1d1d' : '#FED7D7',
+                },
+              ]}>
+              {attentionItems.map((item, idx) => {
+                const isLast = idx === attentionItems.length - 1;
+                return (
+                  <TouchableOpacity
+                    key={item.id}
+                    style={[
+                      styles.alertRow,
+                      !isLast && {
+                        borderBottomWidth: StyleSheet.hairlineWidth,
+                        borderBottomColor: isDark ? '#7f1d1d40' : '#FED7D7',
+                      },
+                    ]}
+                    onPress={() => {
+                      if (item.id.startsWith('absent-') || item.id.startsWith('late-')) {
+                        const childId = item.id.replace(/^(absent|late)-/, '');
+                        router.push({
+                          pathname: '/(app)/parent/academics/student',
+                          params: { studentId: childId },
+                        } as any);
+                      } else {
+                        router.push(item.route as any);
+                      }
+                    }}
+                    activeOpacity={0.72}>
+                    <Ionicons name={item.icon as any} size={15} color={item.color} />
+                    <Text style={[styles.alertMsg, { color: isDark ? '#FCA5A5' : '#C53030' }]}>
+                      {item.msg}
+                    </Text>
+                    <Ionicons name="chevron-forward" size={12} color={item.color} />
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </View>
+        )}
+        <View style={styles.section}>
+          <View style={styles.sectionHeader}>
+            <Text style={[styles.sectionLabel, { color: palette.textMuted }]}>My Children</Text>
+          </View>
+          <View
+            style={[styles.card, { backgroundColor: palette.card, borderColor: palette.border }]}>
             {children.length === 0 && (
-              <Text className="font-n-regular text-sm" style={{ color: palette.textMuted }}>
-                No children linked yet
+              <Text style={[styles.emptyInCard, { color: palette.textMuted }]}>
+                No children linked yet.
               </Text>
             )}
-          </ScrollView>
+            {children.map((child, idx) => {
+              const q = childQueries[idx];
+              const data = q?.data;
+              const status = (data?.todayStatus ?? 'NONE') as AttKey;
+              const meta = ATT[status];
+              const rate = data?.attendanceRate ?? null;
+              const rc = rateColor(rate);
+              const accent = CHILD_ACCENTS[idx % CHILD_ACCENTS.length];
+              const isLast = idx === children.length - 1;
+
+              return (
+                <TouchableOpacity
+                  key={child.id}
+                  style={[
+                    styles.childRow,
+                    !isLast && {
+                      borderBottomWidth: StyleSheet.hairlineWidth,
+                      borderBottomColor: palette.border,
+                    },
+                  ]}
+                  onPress={() =>
+                    router.push({
+                      pathname: '/(app)/parent/academics/student',
+                      params: { studentId: child.id },
+                    } as any)
+                  }
+                  activeOpacity={0.62}>
+                  <View style={[styles.childAccent, { backgroundColor: accent }]} />
+
+                  <View style={[styles.childAvatar, { backgroundColor: palette.chip }]}>
+                    {child.photoUrl ? (
+                      <Image source={{ uri: child.photoUrl }} style={styles.childAvatarImg} />
+                    ) : (
+                      <Text style={[styles.childAvatarInitial, { color: accent }]}>
+                        {(child.firstName || child.fullName)[0].toUpperCase()}
+                      </Text>
+                    )}
+                  </View>
+
+                  <View style={styles.childInfo}>
+                    <Text style={[styles.childName, { color: palette.text }]} numberOfLines={1}>
+                      {child.firstName || child.fullName}
+                    </Text>
+                    <Text
+                      style={[styles.childSection, { color: palette.textMuted }]}
+                      numberOfLines={1}>
+                      {[child.grade?.code, child.section?.name].filter(Boolean).join('') || '—'}
+                    </Text>
+                  </View>
+
+                  {q?.isLoading ? (
+                    <ActivityIndicator
+                      size="small"
+                      color={palette.textMuted}
+                      style={{ marginRight: 8 }}
+                    />
+                  ) : (
+                    <View style={styles.childRight}>
+                      <View
+                        style={[
+                          styles.statusBadge,
+                          { backgroundColor: isDark ? meta.darkBg : meta.bg },
+                        ]}>
+                        <View style={[styles.statusDot, { backgroundColor: meta.color }]} />
+                        <Text style={[styles.statusText, { color: meta.color }]}>{meta.label}</Text>
+                      </View>
+                    </View>
+                  )}
+
+                  <Ionicons name="chevron-forward" size={12} color={palette.textMuted} />
+                </TouchableOpacity>
+              );
+            })}
+          </View>
         </View>
 
-        <View className="mt-8">
-          <View className="mb-3 px-6">
-            <Text className="font-n-black text-lg" style={{ color: palette.text }}>
-              School Highlights
-            </Text>
-            <Text className="font-n-regular text-xs" style={{ color: palette.textMuted }}>
-              Announcements, events and parent opportunities
-            </Text>
-          </View>
-          <FlatList
-            ref={bannerListRef}
-            data={bannerItems}
-            horizontal
-            snapToInterval={BANNER_WIDTH + BANNER_GAP}
-            decelerationRate="fast"
-            bounces={false}
-            showsHorizontalScrollIndicator={false}
-            keyExtractor={(item) => item.id}
-            renderItem={renderBanner}
-            onScroll={onBannerScroll}
-            scrollEventThrottle={16}
-            onMomentumScrollEnd={onBannerScrollEnd}
-            getItemLayout={(_, index) => ({
-              length: BANNER_WIDTH + BANNER_GAP,
-              offset: (BANNER_WIDTH + BANNER_GAP) * index,
-              index,
-            })}
-            contentContainerStyle={{ paddingHorizontal: 24 }}
-          />
-
-          {bannerItems.length > 1 && (
-            <View className="mt-3 flex-row items-center justify-center">
-              {bannerItems.map((item, index) => (
-                <View
-                  key={item.id}
+        {activeAnn.length > 0 && (
+          <View style={styles.section}>
+            <View style={styles.sectionHeader}>
+              <Text style={[styles.sectionLabel, { color: palette.textMuted }]}>
+                School updates
+              </Text>
+              <TouchableOpacity
+                onPress={() => router.push('/(app)/parent/announcements-list' as any)}>
+                <Text style={styles.seeAll}>See all</Text>
+              </TouchableOpacity>
+            </View>
+            <View
+              style={[styles.card, { backgroundColor: palette.card, borderColor: palette.border }]}>
+              {activeAnn.slice(0, 2).map((ann, idx, arr) => (
+                <TouchableOpacity
+                  key={ann.id}
                   style={[
-                    styles.dot,
-                    index === bannerIndex ? styles.dotActive : styles.dotInactive,
+                    styles.annRow,
+                    idx < arr.length - 1 && {
+                      borderBottomWidth: StyleSheet.hairlineWidth,
+                      borderBottomColor: palette.border,
+                    },
                   ]}
-                />
+                  activeOpacity={0.7}
+                  onPress={() => navigateToAnn(ann)}>
+                  <View
+                    style={[
+                      styles.annDot,
+                      { backgroundColor: ann.isPinned ? '#F59E0B' : '#3B82F6' },
+                    ]}
+                  />
+                  <View style={{ flex: 1, marginHorizontal: 12 }}>
+                    <Text style={[styles.annTitle, { color: palette.text }]} numberOfLines={1}>
+                      {ann.title}
+                    </Text>
+                    <Text
+                      style={[styles.annPreview, { color: palette.textMuted }]}
+                      numberOfLines={1}>
+                      {ann.content}
+                    </Text>
+                  </View>
+                  <Text style={[styles.annTime, { color: palette.textMuted }]}>
+                    {timeAgo(ann.publishedAt)}
+                  </Text>
+                  <Ionicons
+                    name="chevron-forward"
+                    size={12}
+                    color={palette.textMuted}
+                    style={{ marginLeft: 4 }}
+                  />
+                </TouchableOpacity>
               ))}
             </View>
-          )}
-        </View>
+          </View>
+        )}
 
-        <View className="mt-8 flex-row justify-between px-6">
-          <HomeStat label="Children" value={`${children.length}`} icon="users" color="#005ec4" />
-          <HomeStat
-            label="Unread"
-            value={`${announcementUnreadCount}`}
-            icon="bell"
-            color="#10B981"
-          />
-          <HomeStat
-            label="Pinned"
-            value={`${announcements.filter((a) => a.isPinned).length}`}
-            icon="bookmark"
-            color="#F59E0B"
-          />
-        </View>
-
-        <View className="mt-8 px-6">
-          <View className="mb-4 flex-row items-center justify-between">
-            <Text className="font-n-black text-lg" style={{ color: palette.text }}>
-              Recent Updates
+        <View style={{ marginTop: 24 }}>
+          <View style={[styles.sectionHeader, { paddingHorizontal: 20 }]}>
+            <Text style={[styles.sectionLabel, { color: palette.textMuted }]}>
+              Upcoming Academics
             </Text>
-            <TouchableOpacity onPress={() => router.push('/(app)/parent/notifications' as any)}>
-              <Text className="font-n-bold text-xs text-main">View Archive</Text>
+            <TouchableOpacity onPress={() => router.push('/(app)/parent/academics' as any)}>
+              <Text style={styles.seeAll}>View all</Text>
             </TouchableOpacity>
           </View>
 
-          <View className="rounded-2xl px-4 pt-4" style={{ backgroundColor: palette.card }}>
-            {updates.map((update, idx) => (
-              <UpdateItem
-                key={update.id}
-                title={update.title}
-                desc={update.content}
-                time={update.time}
-                icon="notifications"
-                color="#3B82F6"
-                isLast={idx === updates.length - 1}
-                onPress={() =>
-                  navigateToDetail({
-                    id: update.id,
-                    announcementId: update.announcementId,
-                    title: update.title,
-                    content: update.content,
-                    imageUrl: update.imageUrl || '',
-                    imageKey: '',
-                    ctaLabel: update.ctaLabel || '',
-                    ctaType: update.ctaType || '',
-                    ctaUrl: update.ctaUrl || '',
-                    publishedAt: update.publishedAt || '',
-                  })
-                }
-              />
-            ))}
-            {updates.length === 0 && (
-              <Text className="font-n-regular pb-4 text-sm" style={{ color: palette.textMuted }}>
-                No recent updates yet.
+          {timelineItems.length === 0 ? (
+            <View
+              style={[
+                styles.timelineEmpty,
+                {
+                  marginHorizontal: 20,
+                },
+              ]}>
+              <Text style={[styles.emptyInCard, { color: palette.textMuted }]}>
+                No upcoming events — enjoy the calm!
               </Text>
-            )}
-          </View>
+            </View>
+          ) : (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{
+                paddingLeft: 20,
+                paddingRight: 8,
+                paddingTop: 4,
+                paddingBottom: 8,
+              }}>
+              <View style={{ flexDirection: 'row' }}>
+                {timelineItems.map((item, i) => {
+                  const isFirst = i === 0;
+                  const isLast = i === timelineItems.length - 1;
+                  const color = TL_COLORS[item.kind];
+                  const icon = TL_ICONS[item.kind] as any;
+                  const dotSize = isFirst ? 16 : 10;
+                  const dotColor = isFirst ? color : isDark ? '#374151' : '#D1D5DB';
+                  const lineC = isDark ? '#1F2937' : '#E5E7EB';
+
+                  return (
+                    <TouchableOpacity
+                      key={item.id}
+                      style={{ width: NODE_W }}
+                      activeOpacity={0.78}
+                      onPress={() => router.push('/(app)/parent/academics' as any)}>
+                      <View
+                        style={{
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          height: 22,
+                          marginBottom: 10,
+                        }}>
+                        <View
+                          style={[
+                            styles.tlLine,
+                            { flex: 1, backgroundColor: lineC, opacity: isFirst ? 0 : 1 },
+                          ]}
+                        />
+                        <View
+                          style={[
+                            styles.tlDot,
+                            {
+                              width: dotSize,
+                              height: dotSize,
+                              borderRadius: dotSize / 2,
+                              backgroundColor: dotColor,
+                              ...(isFirst && {
+                                shadowColor: color,
+                                shadowOpacity: 0.45,
+                                shadowRadius: 6,
+                                shadowOffset: { width: 0, height: 0 },
+                                elevation: 4,
+                              }),
+                            },
+                          ]}
+                        />
+                        <View
+                          style={[
+                            styles.tlLine,
+                            { flex: 1, backgroundColor: lineC, opacity: isLast ? 0 : 1 },
+                          ]}
+                        />
+                      </View>
+
+                      <View
+                        style={[
+                          styles.tlCard,
+                          {
+                            backgroundColor: isFirst
+                              ? isDark
+                                ? color + '18'
+                                : color + '0C'
+                              : palette.card,
+                            borderColor: isFirst ? color + '40' : palette.border,
+                            marginRight: isLast ? 0 : 4,
+                          },
+                        ]}>
+                        <View style={styles.tlCardTop}>
+                          <View style={[styles.tlIconWrap, { backgroundColor: color + '18' }]}>
+                            <Ionicons name={icon} size={12} color={color} />
+                          </View>
+                          <Text
+                            style={[styles.tlWhen, { color: isFirst ? color : palette.textMuted }]}>
+                            {item.when}
+                          </Text>
+                        </View>
+                        <Text style={[styles.tlTitle, { color: palette.text }]} numberOfLines={2}>
+                          {item.title}
+                        </Text>
+                        <View style={styles.tlChildRow}>
+                          <View style={[styles.tlChildDot, { backgroundColor: item.accent }]} />
+                          <Text
+                            style={[styles.tlChildName, { color: palette.textMuted }]}
+                            numberOfLines={1}>
+                            {item.childName}
+                          </Text>
+                        </View>
+                      </View>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            </ScrollView>
+          )}
         </View>
       </ScrollView>
-    </SafeAreaView>
-  );
-}
 
-function BannerCardOverlay({ item, onCtaPress }: { item: BannerItem; onCtaPress?: () => void }) {
-  return (
-    <View className="flex-1 justify-between p-5">
-      <View className="flex-row items-start justify-end">
-        <Text className="rounded-full bg-black/35 px-2 py-1 font-n-medium text-[11px] text-white">
-          {item.publishedAt ? formatDistanceSafe(item.publishedAt) : 'Just now'}
-        </Text>
-      </View>
-      <View>
-        <Text className="font-n-black text-lg leading-tight text-white" numberOfLines={2}>
-          {item.title}
-        </Text>
-        {(item.ctaLabel || item.ctaType) && (
+      <Animated.View
+        style={[styles.topBarWrapper, { transform: [{ translateY: topBarTranslate }] }]}>
+        <BlurView
+          intensity={5}
+          tint={isDark ? 'dark' : 'light'}
+          style={[styles.topBar, { paddingTop: insets.top }]}>
           <TouchableOpacity
-            className="mt-3 self-start rounded-lg bg-main px-4 py-2"
-            activeOpacity={0.8}
-            onPress={(e) => {
-              e.stopPropagation();
-              onCtaPress?.();
-            }}>
-            <Text className="font-n-bold text-xs uppercase text-white" numberOfLines={1}>
-              {item.ctaLabel || ctaTypeLabel(item.ctaType)}
-            </Text>
+            onPress={() => router.push('/(app)/parent/profile' as any)}
+            activeOpacity={0.8}>
+            <View style={[styles.userAvatar, { backgroundColor: palette.chip }]}>
+              {userAvatar ? (
+                <Image source={{ uri: userAvatar }} style={styles.userAvatarImg} />
+              ) : (
+                <Text style={[styles.userAvatarInitial, { color: palette.primary }]}>
+                  {firstName[0]?.toUpperCase() ?? 'P'}
+                </Text>
+              )}
+            </View>
           </TouchableOpacity>
-        )}
-      </View>
-    </View>
-  );
-}
 
-function ctaTypeLabel(type?: string | null) {
-  if (!type) return 'View';
-  if (type === 'BOOK_SESSION') return 'Book Session';
-  if (type === 'CHAT_TEACHER') return 'Talk to Teacher';
-  if (type === 'OPEN_URL') return 'Learn More';
-  return 'View';
-}
-
-function formatDistanceSafe(dateStr?: string | null) {
-  if (!dateStr) return '';
-  const date = new Date(dateStr);
-  const diffMs = Date.now() - date.getTime();
-  const diffHours = Math.floor(diffMs / (1000 * 60 * 60));
-  if (diffHours < 1) return 'Just now';
-  if (diffHours < 24) return `${diffHours}h ago`;
-  const diffDays = Math.floor(diffHours / 24);
-  return `${diffDays}d ago`;
-}
-
-function ChildSummaryCard({
-  name,
-  section,
-  img,
-  onPress,
-}: {
-  name: string;
-  section?: string;
-  img: string | null;
-  onPress?: () => void;
-}) {
-  const { palette } = useTheme();
-
-  return (
-    <TouchableOpacity
-      style={[styles.childCard, { borderColor: palette.border, backgroundColor: palette.card }]}
-      onPress={onPress}
-      activeOpacity={0.8}>
-      <View
-        className="h-12 w-12 overflow-hidden rounded-xl"
-        style={{ backgroundColor: palette.cardSoft }}>
-        {img ? (
-          <Image source={{ uri: img }} className="h-full w-full" />
-        ) : (
-          <View
-            className="h-full w-full items-center justify-center"
-            style={{ backgroundColor: palette.border }}>
-            <Ionicons name="person-outline" size={20} color="#94A3B8" />
-          </View>
-        )}
-      </View>
-      <View className="ml-3 flex-1">
-        <Text className="font-n-bold text-sm" style={{ color: palette.text }} numberOfLines={1}>
-          {name}
-        </Text>
-        {!!section && (
           <Text
-            className="font-n-medium text-xs"
-            style={{ color: palette.textMuted }}
-            numberOfLines={1}>
-            {section}
+            className="font-cabinet-bold text-4xl"
+            style={{ color: palette.text, flex: 1, textAlign: 'center', letterSpacing: -1 }}>
+            Atlas
           </Text>
-        )}
-      </View>
-      <Ionicons name="chevron-forward" size={16} color="#94A3B8" />
-    </TouchableOpacity>
-  );
-}
 
-function QuickActionChip({
-  label,
-  icon,
-  color,
-  onPress,
-}: {
-  label: string;
-  icon: any;
-  color: string;
-  onPress?: () => void;
-}) {
-  const { palette, isDark } = useTheme();
-
-  return (
-    <TouchableOpacity
-      onPress={onPress}
-      style={[
-        styles.quickActionChip,
-        {
-          borderColor: palette.border,
-          backgroundColor: palette.card,
-          shadowOpacity: isDark ? 0 : 0.06,
-        },
-      ]}>
-      <View style={[styles.quickActionIcon, { backgroundColor: `${color}20` }]}>
-        <Ionicons name={icon} size={18} color={color} />
-      </View>
-      <Text className="ml-2 font-n-bold text-xs" style={{ color: palette.text }}>
-        {label}
-      </Text>
-    </TouchableOpacity>
-  );
-}
-
-function HomeStat({
-  label,
-  value,
-  icon,
-  color,
-}: {
-  label: string;
-  value: string;
-  icon: any;
-  color: string;
-}) {
-  const { palette, isDark } = useTheme();
-
-  return (
-    <View
-      style={[
-        styles.statCard,
-        {
-          backgroundColor: palette.card,
-          borderColor: palette.border,
-          shadowColor: isDark ? '#000000' : '#94A3B8',
-          shadowOpacity: isDark ? 0.18 : 0.08,
-        },
-      ]}>
-      <View style={[styles.statIcon, { backgroundColor: isDark ? `${color}30` : `${color}10` }]}>
-        <Feather name={icon} size={18} color={color} />
-      </View>
-      <Text className="mt-2 font-n-bold text-[10px] uppercase" style={{ color: palette.textMuted }}>
-        {label}
-      </Text>
-      <Text className="font-n-black text-base" style={{ color: palette.text }}>
-        {value}
-      </Text>
+          <TouchableOpacity
+            style={styles.bellBtn}
+            onPress={() => router.push('/(app)/parent/notifications' as any)}>
+            <Ionicons name="notifications-outline" size={21} color={palette.text} />
+            {unreadCount > 0 && (
+              <View style={styles.badge}>
+                <Text style={styles.badgeText}>{unreadCount > 9 ? '9+' : unreadCount}</Text>
+              </View>
+            )}
+          </TouchableOpacity>
+        </BlurView>
+      </Animated.View>
     </View>
-  );
-}
-
-function UpdateItem({
-  title,
-  desc,
-  time,
-  icon,
-  color,
-  isLast = false,
-  onPress,
-}: {
-  title: string;
-  desc: string;
-  time: string;
-  icon: any;
-  color: string;
-  isLast?: boolean;
-  onPress?: () => void;
-}) {
-  const { palette, isDark } = useTheme();
-
-  return (
-    <TouchableOpacity className="flex-row gap-4" activeOpacity={0.82} onPress={onPress}>
-      <View className="items-center">
-        <View style={[styles.updateIcon, { backgroundColor: color + '15' }]}>
-          <Ionicons name={icon} size={20} color={color} />
-        </View>
-        {!isLast && (
-          <View
-            className="h-10 w-0.5"
-            style={{ backgroundColor: isDark ? palette.border : '#F3F4F6' }}
-          />
-        )}
-      </View>
-      <View className="flex-1 pb-6">
-        <View className="mb-1 flex-row items-center justify-between">
-          <Text className="font-n-bold text-sm" style={{ color: palette.text }}>
-            {title}
-          </Text>
-          <Text className="font-n-regular text-[10px]" style={{ color: palette.textMuted }}>
-            {time}
-          </Text>
-        </View>
-        {!!desc && (
-          <Text
-            className="font-n-regular text-xs leading-relaxed"
-            style={{ color: palette.textMuted }}>
-            {desc}
-          </Text>
-        )}
-      </View>
-    </TouchableOpacity>
   );
 }
 
 const styles = StyleSheet.create({
-  bannerSlide: {
-    width: BANNER_WIDTH,
-    marginRight: 12,
-  },
-  bannerCard: {
-    height: 200,
-    borderRadius: 24,
+  topBarWrapper: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    zIndex: 10,
     overflow: 'hidden',
   },
-  bannerBgImage: {
-    flex: 1,
+  topBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 20,
+    paddingBottom: 10,
   },
-  bannerBgImageRadius: {
-    borderRadius: 24,
+  userAvatar: {
+    width: 35,
+    height: 35,
+    borderRadius: 20,
+    overflow: 'hidden',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  bannerOverlayDark: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(0,0,0,0.25)',
+  userAvatarImg: { width: '100%', height: '100%' },
+  userAvatarInitial: { fontSize: 16, fontWeight: '900' },
+  bellBtn: {
+    width: 35,
+    height: 35,
+    borderRadius: 20,
+    backgroundColor: 'transparent',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  bannerGradient: {
-    flex: 1,
+  badge: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    minWidth: 16,
+    height: 16,
+    borderRadius: 8,
+    backgroundColor: '#EF4444',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 3,
   },
-  dot: {
-    height: 6,
-    borderRadius: 3,
-    marginHorizontal: 4,
+  badgeText: { color: 'white', fontSize: 9, fontWeight: '900' },
+  section: { paddingHorizontal: 20, marginTop: 24 },
+  sectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 10,
   },
-  dotActive: {
-    width: 18,
-    backgroundColor: '#005ec4',
+  sectionLabel: {
+    fontSize: 11,
+    fontWeight: '700',
+    fontFamily: 'MontserratBlack',
+    letterSpacing: 0.7,
+    textTransform: 'uppercase',
   },
-  dotInactive: {
-    width: 6,
-    backgroundColor: '#CBD5E1',
+  seeAll: { fontSize: 12, fontWeight: '600', color: '#005EC4', fontFamily: 'Nunito' },
+  card: { borderRadius: 16, borderWidth: 1, overflow: 'hidden' },
+  emptyInCard: { fontSize: 13, fontWeight: '500', padding: 16, fontFamily: 'Nunito' },
+  alertCard: { borderRadius: 10, borderWidth: 1, overflow: 'hidden' },
+  alertRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    gap: 10,
   },
-  quickActionChip: {
-    marginRight: 10,
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    backgroundColor: '#FFFFFF',
-    paddingHorizontal: 12,
+  alertMsg: { flex: 1, fontSize: 13, fontWeight: '600' },
+  childRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
     paddingVertical: 10,
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  quickActionIcon: {
-    width: 28,
-    height: 28,
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  childAvatarWrapper: { marginRight: 20 },
-  childCard: {
-    width: 190,
-    marginRight: 12,
+    paddingHorizontal: 10,
+    marginBottom: 8,
     borderRadius: 16,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    backgroundColor: '#FFFFFF',
-    padding: 10,
+  },
+  childAccent: { width: 3, height: '100%', alignSelf: 'stretch' },
+  childAvatar: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    overflow: 'hidden',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginLeft: 12,
+    flexShrink: 0,
+  },
+  childAvatarImg: { width: '100%', height: '100%' },
+  childAvatarInitial: { fontSize: 14, fontWeight: '900' },
+  childInfo: { flex: 1, marginLeft: 10 },
+  childName: { fontSize: 14, fontWeight: '700' },
+  childSection: { fontSize: 11, fontWeight: '400', marginTop: 1 },
+  childRight: { flexDirection: 'row', alignItems: 'center', gap: 8, marginRight: 8 },
+  statusBadge: {
     flexDirection: 'row',
     alignItems: 'center',
+    borderRadius: 6,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    gap: 4,
   },
-  avatarBorder: {
-    padding: 3,
-    borderRadius: 20,
-    borderWidth: 2,
-    borderColor: 'transparent',
-  },
-  avatarActive: {
-    borderColor: '#005ec4',
-  },
-  statCard: {
-    width: '30%',
-    borderRadius: 20,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: '#F1F5F9',
-    shadowOffset: { width: 0, height: 2 },
-    shadowRadius: 8,
-    elevation: 2,
-  },
-  statIcon: {
-    width: 32,
-    height: 32,
-    borderRadius: 10,
+  statusDot: { width: 5, height: 5, borderRadius: 3 },
+  statusText: { fontSize: 11, fontWeight: '700', fontFamily: 'Nunito' },
+  annRow: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
+    paddingHorizontal: 14,
+    paddingVertical: 13,
   },
-  updateIcon: {
-    width: 40,
-    height: 40,
+  annDot: { width: 7, height: 7, borderRadius: 4, flexShrink: 0 },
+  annTitle: { fontSize: 13, fontWeight: '700', fontFamily: 'NunitoBold' },
+  annPreview: { fontSize: 12, fontWeight: '400', marginTop: 1, fontFamily: 'Nunito' },
+  annTime: { fontSize: 11, fontWeight: '500', flexShrink: 0, fontFamily: 'MontserratBlack' },
+  tlLine: { height: 1.5 },
+  tlDot: { alignItems: 'center', justifyContent: 'center' },
+  tlCard: {
     borderRadius: 12,
+    borderWidth: 1,
+    padding: 10,
+    marginRight: 8,
+    minHeight: 90,
+  },
+  tlCardTop: { flexDirection: 'row', alignItems: 'center', gap: 5, marginBottom: 5 },
+  tlIconWrap: {
+    width: 22,
+    height: 22,
+    borderRadius: 6,
     alignItems: 'center',
     justifyContent: 'center',
   },
+  tlWhen: {
+    fontSize: 10,
+    fontWeight: '700',
+    letterSpacing: 0.4,
+    textTransform: 'uppercase',
+    fontFamily: 'NunitoBold',
+  },
+  tlTitle: {
+    fontSize: 12,
+    fontWeight: '700',
+    lineHeight: 16,
+    marginBottom: 6,
+    fontFamily: 'Nunito',
+  },
+  tlChildRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  tlChildDot: { width: 5, height: 5, borderRadius: 3 },
+  tlChildName: { fontSize: 11, fontWeight: '500', fontFamily: 'Nunito' },
+  timelineEmpty: { paddingVertical: 14 },
 });

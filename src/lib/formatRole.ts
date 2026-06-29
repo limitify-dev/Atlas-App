@@ -1,6 +1,30 @@
+import { resolveStaffDisplayRole } from './staffRoles';
+
 export function getDisplayRole(participant: any) {
   if (!participant) return '';
-  const { role, parent } = participant;
+  const { role, parent, displayRole, staff } = participant;
+
+  if (displayRole) {
+    const displayMap: Record<string, string> = {
+      DM: 'Discipline Master',
+      DOS: 'Director of Studies',
+      BURSAR: 'Bursar',
+      TEACHER: 'Teacher',
+      ADMIN: 'Administrator',
+      SUPER_ADMIN: 'Super Admin',
+    };
+    if (displayMap[displayRole]) return displayMap[displayRole];
+  }
+
+  if (role === 'STAFF' && staff?.staffRole) {
+    const mapped = resolveStaffDisplayRole(staff.staffRole);
+    const staffLabels: Record<string, string> = {
+      DM: 'Discipline Master',
+      DOS: 'Director of Studies',
+      BURSAR: 'Bursar',
+    };
+    if (staffLabels[mapped]) return staffLabels[mapped];
+  }
 
   if (role === 'PARENT' && parent) {
     const relationship = parent.relationship?.toUpperCase();

@@ -9,10 +9,15 @@ export default function ParentReportCardsScreen() {
       subtitle="Term reports and overall performance"
       queryKey="report-cards"
       icon="document-text-outline"
-      fetcher={() => academicsService.getReportCards({ limit: 100 })}
+      fetcher={(filters) =>
+        academicsService.getReportCards({
+          limit: 100,
+          studentId: filters?.studentId,
+          term: filters?.term,
+        })
+      }
       emptyTitle="No report cards yet"
       emptyDescription="Report cards will be available here as soon as they are published."
     />
   );
 }
-

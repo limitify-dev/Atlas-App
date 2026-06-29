@@ -7,6 +7,7 @@ import { ThemeProvider } from '@/context/ThemeContext';
 import { usePushNotifications } from '@/hooks/usePushNotifications';
 import '../global.css';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
   useFonts,
@@ -33,6 +34,11 @@ function RootLayout() {
   const { session, isLoading } = useAuth();
   usePushNotifications();
   const [fontsLoaded] = useFonts({
+    Cabinet: require('../assets/fonts/CabinetGrotesk-Variable.ttf'),
+    'Cabinet-Medium': require('../assets/fonts/CabinetGrotesk-Medium.ttf'),
+    'Cabinet-Bold': require('../assets/fonts/CabinetGrotesk-Bold.ttf'),
+    'Cabinet-ExtraBold': require('../assets/fonts/CabinetGrotesk-Extrabold.ttf'),
+    'Cabinet-Black': require('../assets/fonts/CabinetGrotesk-Black.ttf'),
     Nunito: Nunito_400Regular,
     NunitoMedium: Nunito_500Medium,
     NunitoSemiBold: Nunito_600SemiBold,
@@ -107,14 +113,16 @@ function RootLayout() {
 
 export default function RootLayoutWithProvider() {
   return (
-    <AuthProvider>
-      <QueryClientProvider client={queryClient}>
-        <ThemeProvider>
-          <SocketProvider>
-            <RootLayout />
-          </SocketProvider>
-        </ThemeProvider>
-      </QueryClientProvider>
-    </AuthProvider>
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <AuthProvider>
+        <QueryClientProvider client={queryClient}>
+          <ThemeProvider>
+            <SocketProvider>
+              <RootLayout />
+            </SocketProvider>
+          </ThemeProvider>
+        </QueryClientProvider>
+      </AuthProvider>
+    </GestureHandlerRootView>
   );
 }

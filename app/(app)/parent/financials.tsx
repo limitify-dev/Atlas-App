@@ -1,204 +1,717 @@
-import React, { useMemo, useState } from 'react';
-import { View, Text, ScrollView, StatusBar, TouchableOpacity, StyleSheet } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
-import { useQuery } from '@tanstack/react-query';
+import React, { useCallback, useState } from 'react';
+import {
+  View,
+  Text,
+  ScrollView,
+  StatusBar,
+  TouchableOpacity,
+  StyleSheet,
+  Alert,
+  Modal,
+  Platform,
+  TextInput,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
+import DateTimePicker from '@react-native-community/datetimepicker';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useFocusEffect } from 'expo-router';
+import { useRouter } from 'expo-router';
 import { parentService } from '@/api/services/parent.service';
 import { format } from 'date-fns';
 import { useTheme } from '@/context/ThemeContext';
 
+type InvoiceType = 'all' | 'library' | 'fees';
+
+const INVOICE_TYPES: { id: InvoiceType; label: string; icon: any; color: string }[] = [
+  { id: 'all', label: 'All', icon: 'layers-outline', color: '#005EC4' },
+  { id: 'library', label: 'Library', icon: 'book-outline', color: '#8B5CF6' },
+  { id: 'fees', label: 'School Fees', icon: 'card-outline', color: '#F59E0B' },
+];
+
+function getInvoiceType(inv: any): 'library' | 'fees' {
+  return inv.book ? 'library' : 'fees';
+}
+
 export default function Financials() {
   const { palette, isDark } = useTheme();
+  const router = useRouter();
+  const insets = useSafeAreaInsets();
   const [expandedInvoiceId, setExpandedInvoiceId] = useState<string | null>(null);
-  const { data, isLoading } = useQuery({
+  const [activeFilter, setActiveFilter] = useState<InvoiceType>('all');
+  const [showDatePicker, setShowDatePicker] = useState(false);
+  const [selectedInvoiceForGrace, setSelectedInvoiceForGrace] = useState<string | null>(null);
+  const [selectedGraceDate, setSelectedGraceDate] = useState<Date>(new Date());
+
+  const { data, isLoading, refetch } = useQuery({
     queryKey: ['parent', 'financials'],
     queryFn: () => parentService.getMyFinancials(),
-    staleTime: 30000,
+    staleTime: 0,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: true,
   });
+  const queryClient = useQueryClient();
+
+  const summaryCurrency = data?.summary?.currency || 'USD';
+  const [paymentNote, setPaymentNote] = useState<string>("");
+
+  const submitProofMutation = useMutation({
+    mutationFn: ({ invoiceId, note }: { invoiceId: string; note?: string }) =>
+      parentService.submitPaymentProof(invoiceId, 'parent_mark_paid', note),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['parent', 'financials'] });
+      Alert.alert('Success', 'Payment notification sent. The bursar will review and mark as paid.');
+      setPaymentNote("");
+    },
+    onError: (err: any) => {
+      Alert.alert('Error', err?.message || 'Failed to submit payment notification.');
+    },
+  });
+
+  const promiseMutation = useMutation({
+    mutationFn: ({
+      invoiceId,
+      promisedDate,
+      note,
+    }: {
+      invoiceId: string;
+      promisedDate: string;
+      note?: string;
+    }) => parentService.promiseToPay(invoiceId, promisedDate, note),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['parent', 'financials'] });
+      Alert.alert('Success', 'Payment promise submitted.');
+    },
+    onError: (err: any) => {
+      Alert.alert('Error', err?.message || 'Failed to submit payment promise.');
+    },
+  });
+
+  useFocusEffect(
+    useCallback(() => {
+      void refetch();
+    }, [refetch])
+  );
 
   const invoices = data?.invoices || [];
   const outstanding = data?.summary?.outstanding || 0;
-  const formattedOutstanding = `$${outstanding.toFixed(2)}`;
-  const hasInvoices = invoices.length > 0;
+  const paidCount = invoices.filter((inv) => inv.status === 'PAID').length;
+  const unpaidCount = invoices.filter((inv) => inv.status !== 'PAID').length;
+  const hasOutstanding = outstanding > 0;
+  const filteredInvoices =
+    activeFilter === 'all'
+      ? invoices
+      : invoices.filter((inv) => getInvoiceType(inv) === activeFilter);
 
-  const paymentNotice = useMemo(() => {
-    if (!hasInvoices) return 'No outstanding invoices at the moment.';
-    return 'Missing-library-book invoices are generated automatically and billed to the linked parent account.';
-  }, [hasInvoices]);
+  const formatCurrency = (amount: number, currency: string = 'USD') => {
+    if (currency === 'RWF') {
+      return `${amount.toLocaleString('en-RW', { minimumFractionDigits: 0, maximumFractionDigits: 0 })} RWF`;
+    }
+    if (currency === 'USD') {
+      return `$${amount.toFixed(2)}`;
+    }
+    return `${currency} ${amount.toFixed(2)}`;
+  };
 
   return (
-    <SafeAreaView className="flex-1" style={{ backgroundColor: palette.background }}>
-      <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
-      <View className="px-6 pb-2 pt-4">
-        <Text className="font-header text-2xl" style={{ color: palette.text }}>Financials</Text>
-        <Text className="font-n-regular text-sm" style={{ color: palette.textMuted }}>
-          Manage school fees and payments
-        </Text>
+    <View style={[styles.root, { backgroundColor: palette.background }]}>
+      <StatusBar
+        translucent
+        backgroundColor="transparent"
+        barStyle={isDark ? 'light-content' : 'dark-content'}
+      />
+
+      {/* ── Header ── */}
+      <View
+        style={[styles.header, { paddingTop: insets.top + 10, borderBottomColor: palette.border }]}>
+        <View style={{ flex: 1 }}>
+          <Text style={[styles.headerTitle, { color: palette.text }]}>Financials</Text>
+        </View>
       </View>
 
-      <ScrollView className="flex-1 px-6 pt-4">
-        {/* Balance Card */}
-        <View style={styles.balanceCard}>
-          <Text className="mb-1 font-n-bold text-sm uppercase tracking-widest text-indigo-100">
-            Total Outstanding
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={{ paddingBottom: insets.bottom + 100 }}>
+        {/* ── Balance Block ── */}
+        <View style={styles.balanceBlock}>
+          <Text style={[styles.balanceLabel, { color: palette.textMuted }]}>
+            {hasOutstanding ? 'Total Outstanding' : 'Balance Due'}
           </Text>
-          <Text className="mb-4 font-n-black text-4xl text-white">{formattedOutstanding}</Text>
-          <View style={styles.payButton}>
-            <Text className="font-n-bold text-base text-indigo-600">
-              {outstanding > 0 ? `${invoices.length} Invoice(s)` : 'No Due Balance'}
+          <Text style={[styles.balanceAmount, { color: hasOutstanding ? '#EF4444' : '#10B981' }]}>
+            {formatCurrency(outstanding, summaryCurrency)}
+          </Text>
+
+          <View style={styles.balanceStats}>
+            <View style={styles.balanceStat}>
+              <Text style={[styles.balanceStatNum, { color: palette.text }]}>{unpaidCount}</Text>
+              <Text style={[styles.balanceStatLabel, { color: palette.textMuted }]}>Unpaid</Text>
+            </View>
+            <View style={[styles.balanceStatDivider, { backgroundColor: palette.border }]} />
+            <View style={styles.balanceStat}>
+              <Text style={[styles.balanceStatNum, { color: palette.text }]}>{paidCount}</Text>
+              <Text style={[styles.balanceStatLabel, { color: palette.textMuted }]}>Paid</Text>
+            </View>
+            <View style={[styles.balanceStatDivider, { backgroundColor: palette.border }]} />
+            <View style={styles.balanceStat}>
+              <Text style={[styles.balanceStatNum, { color: palette.text }]}>
+                {invoices.length}
+              </Text>
+              <Text style={[styles.balanceStatLabel, { color: palette.textMuted }]}>Total</Text>
+            </View>
+          </View>
+
+          {/* Status line */}
+          <View style={styles.statusRow}>
+            <View
+              style={[
+                styles.statusDot,
+                { backgroundColor: hasOutstanding ? '#EF4444' : '#10B981' },
+              ]}
+            />
+            <Text style={[styles.statusText, { color: palette.textMuted }]}>
+              {hasOutstanding
+                ? `${unpaidCount} invoice${unpaidCount !== 1 ? 's' : ''} need attention`
+                : 'All payments up to date'}
             </Text>
           </View>
         </View>
 
-        <View className="mb-4 mt-8 flex-row items-center justify-between">
-          <Text className="font-n-black text-xl" style={{ color: palette.text }}>Invoices</Text>
-          <Text className="font-n-bold text-sm text-main">{invoices.length}</Text>
+        {/* ── Section label + filter chips ── */}
+        <View style={[styles.sectionHeader, { borderBottomColor: palette.border }]}>
+          <Text style={[styles.sectionLabel, { color: palette.text }]}>Invoices</Text>
+          {invoices.length > 0 && (
+            <Text style={[styles.sectionCount, { color: palette.textMuted }]}>
+              {filteredInvoices.length}
+            </Text>
+          )}
         </View>
 
+        {/* ── Invoice Rows ── */}
         {isLoading ? (
-          <View
-            className="rounded-2xl p-5"
-            style={{ borderWidth: 1, borderColor: palette.border, backgroundColor: palette.card }}>
-            <Text className="font-n-semibold" style={{ color: palette.textMuted }}>Loading financial records...</Text>
+          <View style={styles.emptyBlock}>
+            <Ionicons name="time-outline" size={28} color={palette.textMuted} />
+            <Text style={[styles.emptyText, { color: palette.textMuted }]}>Loading…</Text>
+          </View>
+        ) : filteredInvoices.length === 0 ? (
+          <View style={styles.emptyBlock}>
+            <Ionicons name="checkmark-circle-outline" size={36} color="#10B981" />
+            <Text style={[styles.emptyText, { color: palette.text }]}>
+              {invoices.length === 0
+                ? 'No invoices'
+                : `No ${activeFilter === 'library' ? 'library' : 'school fees'} invoices`}
+            </Text>
+            <Text style={[styles.emptySubText, { color: palette.textMuted }]}>
+              {invoices.length === 0
+                ? 'No outstanding or past invoices.'
+                : 'Try a different filter above.'}
+            </Text>
           </View>
         ) : (
-          invoices.map((inv) => {
+          filteredInvoices.map((inv, idx) => {
             const isExpanded = expandedInvoiceId === inv.id;
             const issuedAt = inv.issuedAt ? format(new Date(inv.issuedAt), 'MMM d, yyyy') : 'N/A';
             const dueAt = inv.transaction?.dueDate
               ? format(new Date(inv.transaction.dueDate), 'MMM d, yyyy')
               : 'N/A';
-            const amountText = `$${Number(inv.amount || 0).toFixed(2)}`;
+            const amountText = formatCurrency(Number(inv.amount || 0), inv.currency);
             const isPaid = inv.status === 'PAID';
+            const isLast = idx === filteredInvoices.length - 1;
+            const invType = getInvoiceType(inv);
+            const typeMeta = INVOICE_TYPES.find((t) => t.id === invType)!;
 
             return (
-              <TouchableOpacity
-                key={inv.id}
-                style={[
-                  styles.invoiceItem,
-                  { backgroundColor: palette.card, borderColor: palette.border },
-                ]}
-                activeOpacity={0.75}
-                onPress={() => setExpandedInvoiceId((prev) => (prev === inv.id ? null : inv.id))}>
-                <View className="flex-row items-center">
-                  <View style={styles.iconWrapper}>
-                    <MaterialCommunityIcons
-                      name="file-document-outline"
-                      size={24}
-                      color={isPaid ? '#10B981' : '#F59E0B'}
-                    />
+              <View key={inv.id}>
+                <TouchableOpacity
+                  style={[
+                    styles.invoiceRow,
+                    !isLast && {
+                      borderBottomWidth: StyleSheet.hairlineWidth,
+                      borderBottomColor: palette.border,
+                    },
+                  ]}
+                  activeOpacity={0.6}
+                  onPress={() => setExpandedInvoiceId((prev) => (prev === inv.id ? null : inv.id))}>
+                  {/* Icon — reflects invoice type */}
+                  <View style={[styles.invoiceIcon, { backgroundColor: typeMeta.color + '18' }]}>
+                    <Ionicons name={typeMeta.icon} size={20} color={typeMeta.color} />
                   </View>
-                  <View className="ml-4 flex-1">
-                      <Text className="font-n-bold text-base" style={{ color: palette.text }}>
+
+                  {/* Info */}
+                  <View style={{ flex: 1, marginLeft: 14 }}>
+                    <View style={styles.invoiceNameRow}>
+                      <Text style={[styles.invoiceName, { color: palette.text }]} numberOfLines={1}>
                         {inv.student?.fullName || 'Student'}
                       </Text>
-                    <Text className="font-n-regular text-xs" style={{ color: palette.textMuted }}>
-                      {issuedAt} • {inv.id.slice(0, 8).toUpperCase()}
-                    </Text>
-                  </View>
-                  <View className="items-end">
-                    <Text className="font-n-black text-base" style={{ color: palette.text }}>{amountText}</Text>
-                    <View
-                      style={[
-                        styles.statusBadge,
-                        { backgroundColor: isPaid ? '#ECFDF5' : '#FFFBEB' },
-                      ]}>
-                      <Text style={[styles.statusText, { color: isPaid ? '#10B981' : '#F59E0B' }]}>
-                        {isPaid ? 'PAID' : 'UNPAID'}
-                      </Text>
+                      <View
+                        style={[
+                          styles.invoiceTypePill,
+                          { backgroundColor: typeMeta.color + '18' },
+                        ]}>
+                        <Text style={[styles.invoiceTypeTxt, { color: typeMeta.color }]}>
+                          {typeMeta.label}
+                        </Text>
+                      </View>
                     </View>
+                    <Text style={[styles.invoiceMeta, { color: palette.textMuted }]}>
+                      {issuedAt} · {inv.id.slice(0, 8).toUpperCase()}
+                    </Text>
                   </View>
-                </View>
+
+                  {/* Amount + status */}
+                  <View style={{ alignItems: 'flex-end', marginLeft: 12 }}>
+                    <Text style={[styles.invoiceAmount, { color: palette.text }]}>
+                      {amountText}
+                    </Text>
+                    <Text
+                      style={[
+                        styles.invoiceStatus,
+                        {
+                          color: isPaid
+                            ? '#10B981'
+                            : inv.status === 'PENDING_VERIFICATION'
+                              ? '#3B82F6'
+                              : inv.status === 'OVERDUE'
+                                ? '#EF4444'
+                                : '#F59E0B',
+                        },
+                      ]}>
+                      {isPaid
+                        ? 'Paid'
+                        : inv.status === 'PENDING_VERIFICATION'
+                          ? 'Pending'
+                          : inv.status === 'OVERDUE'
+                            ? 'Overdue'
+                            : inv.status === 'PARTIALLY_PAID'
+                              ? 'Partial'
+                              : 'Unpaid'}
+                    </Text>
+                  </View>
+
+                  <Ionicons
+                    name={isExpanded ? 'chevron-up' : 'chevron-down'}
+                    size={14}
+                    color={palette.textMuted}
+                    style={{ marginLeft: 10 }}
+                  />
+                </TouchableOpacity>
+
+                {/* Expanded detail */}
                 {isExpanded && (
-                  <View className="mt-4 rounded-xl p-3" style={{ borderWidth: 1, borderColor: palette.border, backgroundColor: palette.cardSoft }}>
-                    <Text className="font-n-semibold text-xs" style={{ color: palette.text }}>
-                      {inv.book?.title || 'Missing Book'} ({inv.bookCopy?.code || 'N/A'})
-                    </Text>
-                    <Text className="font-n-regular mt-1 text-xs" style={{ color: palette.textMuted }}>
-                      {inv.book?.author || 'Unknown Author'}
-                    </Text>
-                    <Text className="mt-2 font-n-medium text-xs" style={{ color: palette.textMuted }}>
-                      Student: {inv.student?.fullName || 'N/A'} •{' '}
-                      {inv.student?.section || inv.student?.grade || 'No class'}
-                    </Text>
-                    <Text className="mt-1 font-n-medium text-xs" style={{ color: palette.textMuted }}>
-                      Issued: {issuedAt} • Due: {dueAt}
-                    </Text>
-                    {inv.transaction?.remarks ? (
-                      <Text className="font-n-regular mt-1 text-xs" style={{ color: palette.textMuted }}>
-                        {inv.transaction.remarks}
-                      </Text>
-                    ) : null}
+                  <View
+                    style={[
+                      styles.invoiceDetail,
+                      {
+                        backgroundColor: isDark ? '#ffffff08' : '#00000005',
+                        borderTopColor: palette.border,
+                        borderBottomColor: !isLast ? palette.border : 'transparent',
+                        borderBottomWidth: !isLast ? StyleSheet.hairlineWidth : 0,
+                      },
+                    ]}>
+                    {invType === 'library' ? (
+                      <>
+                        <Text style={[styles.detailBookTitle, { color: palette.text }]}>
+                          {inv.book?.title || 'Missing Book'}
+                        </Text>
+                        {inv.book?.author && (
+                          <Text style={[styles.detailBookAuthor, { color: palette.textMuted }]}>
+                            {inv.book.author}
+                          </Text>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <Text style={[styles.detailBookTitle, { color: palette.text }]}>
+                          {inv.description || 'School Fee'}
+                        </Text>
+                        {inv.feeDescription && (
+                          <Text style={[styles.detailBookAuthor, { color: palette.textMuted }]}>
+                            {inv.feeDescription}
+                          </Text>
+                        )}
+                        {inv.term && (
+                          <Text style={[styles.detailBookAuthor, { color: palette.textMuted }]}>
+                            Term: {inv.term}
+                          </Text>
+                        )}
+                        {inv.category && (
+                          <Text style={[styles.detailBookAuthor, { color: palette.textMuted }]}>
+                            Category: {inv.category}
+                          </Text>
+                        )}
+                      </>
+                    )}
+
+                    <View style={[styles.detailDivider, { backgroundColor: palette.border }]} />
+
+                    <DetailLine
+                      label="Student"
+                      value={inv.student?.fullName || 'N/A'}
+                      palette={palette}
+                    />
+                    <DetailLine
+                      label="Class"
+                      value={inv.student?.grade! + inv.student?.section! || 'N/A'}
+                      palette={palette}
+                    />
+                    <DetailLine label="Issued" value={issuedAt} palette={palette} />
+                    <DetailLine label="Due" value={dueAt} palette={palette} />
+                    {invType === 'library' && inv.bookCopy?.code && (
+                      <DetailLine label="Copy code" value={inv.bookCopy.code} palette={palette} />
+                    )}
+                    {inv.transaction?.remarks && (
+                      <DetailLine label="Note" value={inv.transaction.remarks} palette={palette} />
+                    )}
+                    {invType === 'fees' && inv.amountOutstanding !== undefined && (
+                      <DetailLine
+                        label="Outstanding"
+                        value={formatCurrency(inv.amountOutstanding, inv.currency)}
+                        palette={palette}
+                      />
+                    )}
+                    {inv.gracePeriodApproved && (
+                      <DetailLine
+                        label="New Due Date"
+                        value={format(new Date(inv.gracePeriodApproved), 'MMM d, yyyy')}
+                        palette={palette}
+                      />
+                    )}
+
+{/* Payment actions - only for unpaid invoices (not pending verification) */}
+                    {inv.status === 'UNPAID' && (
+                      <View style={[styles.paymentActions, { marginTop: 16, gap: 8 }]}>
+                        {/* Note input for Mark as Paid */}
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                          <TextInput
+                            style={[styles.noteInput, { borderColor: palette.border, color: palette.text }]}
+                            placeholder="Add a note (optional)"
+                            placeholderTextColor={palette.textMuted}
+                            value={paymentNote}
+                            onChangeText={setPaymentNote}
+                          />
+                        </View>
+                        <TouchableOpacity
+                          style={[styles.paymentBtn, { backgroundColor: '#10B981' }]}
+                          onPress={() => {
+                            Alert.alert(
+                              'Mark as Paid?',
+                              paymentNote ? `Note: ${paymentNote}` : 'This will notify the bursar that you have made the payment.',
+                              [
+                                { text: 'Cancel', style: 'cancel' },
+                                {
+                                  text: 'Confirm',
+                                  onPress: () => {
+                                    submitProofMutation.mutate({
+                                      invoiceId: inv.id,
+                                      note: paymentNote || 'Parent marked as paid',
+                                    });
+                                  },
+                                },
+                              ]
+                            );
+                          }}>
+                          <Ionicons name="checkmark-circle" size={16} color="white" />
+                          <Text style={[styles.paymentBtnText, { color: 'white' }]}>
+                            Mark as Paid
+                          </Text>
+                        </TouchableOpacity>
+
+<TouchableOpacity
+                          style={[styles.paymentBtn, { backgroundColor: '#F59E0B' }]}
+                          onPress={() => {
+                            setSelectedInvoiceForGrace(inv.id);
+                            setSelectedGraceDate(new Date());
+                            setShowDatePicker(true);
+                          }}>
+                          <Ionicons name="time" size={16} color="white" />
+                          <Text style={[styles.paymentBtnText, { color: 'white' }]}>
+                            Request Extension
+                          </Text>
+                        </TouchableOpacity>
+                      </View>
+                    )}
                   </View>
                 )}
-              </TouchableOpacity>
+              </View>
             );
           })
         )}
 
-        {/* {!isLoading && !hasInvoices && (
-          <View className="rounded-2xl bg-white p-5">
-            <Text className="font-n-semibold text-gray-500">No invoices available right now.</Text>
+        {/* ── Payment notice ── */}
+        {invoices.length > 0 && (
+          <View style={styles.noticeRow}>
+            <Ionicons
+              name="information-circle-outline"
+              size={15}
+              color={palette.textMuted}
+              style={{ marginTop: 1 }}
+            />
+            <Text style={[styles.noticeText, { color: palette.textMuted }]}>
+              Invoices are generated automatically and billed to the parent app account.
+            </Text>
           </View>
-        )} */}
+        )}
 
-        <View className="mb-10 mt-6 rounded-3xl p-6" style={{ borderWidth: 1, borderColor: isDark ? '#1E40AF' : '#BFDBFE', backgroundColor: isDark ? '#0F1D42' : '#EFF6FF' }}>
-          <View className="mb-2 flex-row items-center">
-            <Ionicons name="information-circle" size={20} color="#3B82F6" />
-            <Text className="ml-2 font-n-bold text-sm text-blue-700">Payment Notice</Text>
-          </View>
-          <Text className="font-n-regular text-xs leading-relaxed" style={{ color: isDark ? '#93C5FD' : '#2563EB' }}>
-            {paymentNotice}
-          </Text>
-        </View>
+        {/* Date Picker Modal for Grace Request */}
+        {showDatePicker && (
+          <Modal transparent animationType="slide" onRequestClose={() => setShowDatePicker(false)}>
+            <TouchableOpacity
+              style={styles.datePickerBackdrop}
+              activeOpacity={1}
+              onPress={() => setShowDatePicker(false)}
+            />
+            <View style={[styles.datePickerContainer, { backgroundColor: palette.card }]}>
+              <Text style={[styles.datePickerTitle, { color: palette.text }]}>
+                Select Extension Date
+              </Text>
+              <DateTimePicker
+                value={selectedGraceDate}
+                mode="date"
+                display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+                minimumDate={new Date(Date.now() + 86400000)} // Tomorrow minimum
+                onChange={(event, date) => {
+                  if (date) setSelectedGraceDate(date);
+                }}
+                textColor={isDark ? '#E5E7EB' : '#0F172A'}
+              />
+              <View style={styles.datePickerActions}>
+                <TouchableOpacity
+                  style={[styles.datePickerBtn, { backgroundColor: palette.border }]}
+                  onPress={() => setShowDatePicker(false)}
+                >
+                  <Text style={[styles.datePickerBtnText, { color: palette.text }]}>Cancel</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.datePickerBtn, { backgroundColor: '#F59E0B' }]}
+                  onPress={() => {
+                    if (selectedInvoiceForGrace) {
+                      const promisedDate = selectedGraceDate.toISOString().split('T')[0];
+                      promiseMutation.mutate({
+                        invoiceId: selectedInvoiceForGrace,
+                        promisedDate,
+                        note: 'Parent requested payment extension',
+                      });
+                    }
+                    setShowDatePicker(false);
+                    setSelectedInvoiceForGrace(null);
+                  }}
+                >
+                  <Text style={[styles.datePickerBtnText, { color: 'white' }]}>Request</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          </Modal>
+        )}
       </ScrollView>
-    </SafeAreaView>
+    </View>
+  );
+}
+
+function DetailLine({
+  label,
+  value,
+  palette,
+}: {
+  label: string;
+  value: string;
+  palette: { text: string; textMuted: string };
+}) {
+  return (
+    <View style={styles.detailLine}>
+      <Text style={[styles.detailLabel, { color: palette.textMuted }]}>{label}</Text>
+      <Text style={[styles.detailValue, { color: palette.text }]} numberOfLines={2}>
+        {value}
+      </Text>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  balanceCard: {
-    backgroundColor: '#005ec4',
-    borderRadius: 24,
-    padding: 24,
-    shadowColor: '#005ec4',
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.3,
-    shadowRadius: 15,
-    elevation: 10,
-  },
-  payButton: {
-    backgroundColor: 'white',
-    borderRadius: 12,
-    paddingVertical: 12,
+  root: { flex: 1 },
+
+  // Header
+  header: {
+    flexDirection: 'row',
     alignItems: 'center',
-    width: '100%',
+    paddingHorizontal: 16,
+    paddingBottom: 14,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  invoiceItem: {
-    backgroundColor: 'white',
-    borderRadius: 20,
-    padding: 16,
-    marginBottom: 12,
-    borderWidth: 1,
-    borderColor: '#F8FAFC',
-  },
-  iconWrapper: {
-    width: 48,
-    height: 48,
-    borderRadius: 14,
-    backgroundColor: '#F1F5F9',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  statusBadge: {
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 6,
-    marginTop: 4,
-  },
-  statusText: {
-    fontSize: 10,
-    fontWeight: '700',
+  backBtn: { marginRight: 8 },
+  headerTitle: { fontFamily: 'Cabinet-Bold', fontSize: 24, letterSpacing: -0.5 },
+  headerSub: { fontFamily: 'Nunito', fontSize: 12, marginTop: 1 },
+
+  // Balance
+  balanceBlock: { paddingHorizontal: 24, paddingTop: 32, paddingBottom: 28 },
+  balanceLabel: {
+    fontFamily: 'NunitoSemiBold',
+    fontSize: 12,
+    letterSpacing: 0.4,
     textTransform: 'uppercase',
   },
+  balanceAmount: { fontFamily: 'Cabinet-Bold', fontSize: 32, letterSpacing: -2, marginTop: 4 },
+  balanceStats: { flexDirection: 'row', alignItems: 'center', marginTop: 20 },
+  balanceStat: { flex: 1, alignItems: 'center' },
+  balanceStatNum: { fontFamily: 'NunitoBlack', fontSize: 20 },
+  balanceStatLabel: { fontFamily: 'Nunito', fontSize: 11, marginTop: 2 },
+  balanceStatDivider: { width: StyleSheet.hairlineWidth, height: 32 },
+  statusRow: { flexDirection: 'row', alignItems: 'center', marginTop: 18, gap: 8 },
+  statusDot: { width: 7, height: 7, borderRadius: 4 },
+  statusText: { fontFamily: 'Nunito', fontSize: 13 },
+
+  // Section header
+  sectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 20,
+    paddingBottom: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  sectionLabel: { fontFamily: 'NunitoBold', fontSize: 15 },
+  sectionCount: { fontFamily: 'Nunito', fontSize: 13 },
+
+  // Invoice rows
+  invoiceRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 20,
+    paddingVertical: 14,
+  },
+  invoiceIcon: {
+    width: 42,
+    height: 42,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  invoiceName: { fontFamily: 'NunitoBold', fontSize: 14 },
+  invoiceMeta: { fontFamily: 'Nunito', fontSize: 11, marginTop: 2 },
+  invoiceAmount: { fontFamily: 'NunitoBlack', fontSize: 15 },
+  invoiceStatus: { fontFamily: 'NunitoSemiBold', fontSize: 11, marginTop: 2 },
+
+  // Expanded detail
+  invoiceDetail: {
+    paddingHorizontal: 20,
+    paddingVertical: 14,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  detailBookTitle: { fontFamily: 'NunitoBold', fontSize: 14 },
+  detailBookAuthor: {
+    fontFamily: 'Nunito',
+    fontSize: 12,
+    marginTop: 2,
+    textTransform: 'capitalize',
+  },
+  detailDivider: { height: StyleSheet.hairlineWidth, marginVertical: 12 },
+  detailLine: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 },
+  detailLabel: { fontFamily: 'NunitoMedium', fontSize: 12 },
+  detailValue: {
+    fontFamily: 'NunitoSemiBold',
+    fontSize: 12,
+    textAlign: 'right',
+    flex: 1,
+    marginLeft: 16,
+  },
+
+  // Empty
+  emptyBlock: { alignItems: 'center', paddingTop: 60, gap: 10 },
+  emptyText: { fontFamily: 'NunitoSemiBold', fontSize: 15 },
+  emptySubText: { fontFamily: 'Nunito', fontSize: 13, textAlign: 'center', paddingHorizontal: 40 },
+
+  // Notice
+  noticeRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    paddingHorizontal: 20,
+    paddingTop: 24,
+    paddingBottom: 8,
+    gap: 8,
+  },
+  noticeText: { fontFamily: 'Nunito', fontSize: 12, flex: 1, lineHeight: 18 },
+
+  // Payment actions
+  paymentActions: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  noteInput: {
+    flex: 1,
+    borderWidth: 1,
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    fontFamily: 'Nunito',
+    fontSize: 13,
+  },
+  paymentBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 8,
+  },
+  paymentBtnText: {
+    fontFamily: 'NunitoBold',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+
+  // Date Picker
+  datePickerBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+  },
+  datePickerContainer: {
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    padding: 20,
+    paddingBottom: 30,
+  },
+  datePickerTitle: {
+    fontFamily: 'NunitoBold',
+    fontSize: 18,
+    marginBottom: 16,
+    textAlign: 'center',
+  },
+  datePickerActions: {
+    flexDirection: 'row',
+    gap: 12,
+    marginTop: 20,
+  },
+  datePickerBtn: {
+    flex: 1,
+    paddingVertical: 12,
+    borderRadius: 8,
+    alignItems: 'center',
+  },
+  datePickerBtnText: {
+    fontFamily: 'NunitoBold',
+    fontSize: 14,
+  },
+
+  // Filter chips
+  filterRow: {
+    flexDirection: 'row',
+    gap: 8,
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+  },
+  filterChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 999,
+  },
+  filterChipTxt: { fontFamily: 'NunitoBold', fontSize: 12 },
+
+  // Invoice type label
+  invoiceNameRow: { flexDirection: 'row', alignItems: 'center', gap: 7, flexWrap: 'wrap' },
+  invoiceTypePill: { borderRadius: 6, paddingHorizontal: 7, paddingVertical: 2 },
+  invoiceTypeTxt: { fontFamily: 'NunitoBold', fontSize: 10, letterSpacing: 0.2 },
 });

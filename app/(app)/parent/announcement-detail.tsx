@@ -24,6 +24,7 @@ function ctaTypeLabel(type?: string | null) {
   if (!type) return 'View';
   if (type === 'BOOK_SESSION') return 'Book Session';
   if (type === 'CHAT_TEACHER') return 'Talk to Teacher';
+  if (type === 'CONSULTATION_DAY' || type === 'ACADEMICS_CONSULTATION') return 'View Time Slots';
   if (type === 'OPEN_URL') return 'Learn More';
   return 'View';
 }
@@ -36,7 +37,9 @@ function formatDistanceSafe(dateStr?: string | null) {
   if (diffHours < 1) return 'Just now';
   if (diffHours < 24) return `${diffHours}h ago`;
   const diffDays = Math.floor(diffHours / 24);
-  return `${diffDays}d ago`;
+  return diffDays < 7
+    ? `${diffDays}d ago`
+    : date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
 export default function AnnouncementDetail() {
@@ -85,6 +88,11 @@ export default function AnnouncementDetail() {
       return;
     }
 
+    if (params.ctaType === 'CONSULTATION_DAY' || params.ctaType === 'ACADEMICS_CONSULTATION') {
+      router.replace('/(app)/parent/academics/consultation-day' as any);
+      return;
+    }
+
     if ((params.ctaType === 'OPEN_URL' || params.ctaUrl) && params.ctaUrl) {
       const canOpen = await Linking.canOpenURL(params.ctaUrl);
       if (canOpen) {
@@ -100,14 +108,22 @@ export default function AnnouncementDetail() {
 
   return (
     <>
-      <StatusBar barStyle={hasImage ? 'light-content' : isDark ? 'light-content' : 'dark-content'} />
-      <SafeAreaView className="flex-1" style={{ backgroundColor: palette.background }} edges={['bottom']}>
+      <StatusBar
+        barStyle={hasImage ? 'light-content' : isDark ? 'light-content' : 'dark-content'}
+      />
+      <SafeAreaView
+        className="flex-1"
+        style={{ backgroundColor: palette.background }}
+        edges={['bottom']}>
         <ScrollView className="flex-1" bounces={false}>
           {hasImage ? (
             <View style={styles.imageContainer}>
               {!imageLoaded && (
                 <View
-                  style={[styles.imageLoadingFallback, { backgroundColor: isDark ? '#0B1220' : '#E5E7EB' }]}
+                  style={[
+                    styles.imageLoadingFallback,
+                    { backgroundColor: isDark ? '#0B1220' : '#E5E7EB' },
+                  ]}
                 />
               )}
               <Image

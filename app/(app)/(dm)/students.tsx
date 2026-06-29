@@ -296,7 +296,7 @@ export default function Students() {
 
       <View className="px-6">
         <View className="flex-row items-center justify-between py-4">
-          <Text className="font-n-black text-2xl" style={{ color: palette.text }}>
+          <Text className="font-header text-2xl" style={{ color: palette.text }}>
             Students
           </Text>
           <View

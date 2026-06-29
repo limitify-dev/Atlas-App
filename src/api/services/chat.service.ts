@@ -6,7 +6,12 @@ export interface Participant {
   name: string;
   avatar: string | null;
   role: string;
+  displayRole?: string;
   userType: string | null;
+  staff?: {
+    staffRole: string;
+    department: string | null;
+  } | null;
   parent?: {
     relationship: string | null;
     children: {
@@ -68,7 +73,12 @@ export interface Contact {
   name: string;
   avatar: string | null;
   role: string;
+  displayRole?: string;
   userType: string | null;
+  staff?: {
+    staffRole: string;
+    department: string | null;
+  } | null;
   parent?: {
     relationship: string | null;
     children: {

@@ -6,17 +6,17 @@ import {
   ScrollView,
   TouchableOpacity,
   Switch,
-  Alert, // Import Alert
-  Platform, // Import Platform
+  Alert,
+  Platform,
+  StyleSheet,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import * as Notifications from 'expo-notifications';
 import { pushService } from '@/api/services/push.service';
 import { useTheme } from '@/context/ThemeContext';
 
-// Function to register for push notifications and handle permissions
 async function registerForPushNotificationsAsync() {
   if (Platform.OS === 'android') {
     await Notifications.setNotificationChannelAsync('default', {
@@ -26,88 +26,31 @@ async function registerForPushNotificationsAsync() {
       lightColor: '#FF231F7C',
     });
   }
-
   const { status: existingStatus } = await Notifications.getPermissionsAsync();
   let finalStatus = existingStatus;
-
   if (existingStatus !== 'granted') {
     const { status } = await Notifications.requestPermissionsAsync();
     finalStatus = status;
   }
-
   if (finalStatus !== 'granted') {
-    Alert.alert('Permission Denied', 'You need to enable notifications in your device settings.');
+    Alert.alert('Permission Denied', 'Enable notifications in your device settings.');
     return null;
   }
-
-  // Get the Expo push token and register it with the backend
   try {
     const token = (await Notifications.getExpoPushTokenAsync()).data;
     await pushService.registerToken(token, 'EXPO');
   } catch (err) {
     console.warn('Failed to register push token:', err);
   }
-
   return finalStatus;
 }
 
-// Reusable Setting Row Component
-interface SettingsRowProps {
-  icon: keyof typeof Ionicons.glyphMap;
-  label: string;
-  onPress?: () => void;
-  toggle?: boolean;
-  onToggle?: (value: boolean) => void;
-  toggleValue?: boolean;
-  isLast?: boolean;
-}
-
-const SettingsRow: React.FC<SettingsRowProps> = ({
-  icon,
-  label,
-  onPress,
-  toggle,
-  onToggle,
-  toggleValue,
-  isLast,
-}) => {
-  const { palette } = useTheme();
-
-  return (
-    <TouchableOpacity
-      onPress={onPress}
-      activeOpacity={onPress ? 0.7 : 1}
-      className="flex-row items-center justify-between p-5"
-      style={!isLast ? { borderBottomWidth: 1, borderBottomColor: palette.border } : undefined}>
-      <View className="flex-row items-center">
-        <View
-          className="h-10 w-10 items-center justify-center rounded-xl"
-          style={{ backgroundColor: palette.chip }}>
-          <Ionicons name={icon} size={20} color={palette.primary} />
-        </View>
-        <Text className="ml-4 font-n-medium text-base" style={{ color: palette.text }}>
-          {label}
-        </Text>
-      </View>
-      {toggle ? (
-        <Switch
-          onValueChange={onToggle}
-          value={toggleValue}
-          trackColor={{ false: '#475569', true: palette.primary }}
-          thumbColor="#FFFFFF"
-        />
-      ) : (
-        <Ionicons name="chevron-forward" size={20} color={palette.textMuted} />
-      )}
-    </TouchableOpacity>
-  );
-};
-
 export default function Settings() {
   const { mode, isDark, setMode, palette } = useTheme();
+  const insets = useSafeAreaInsets();
   const [darkMode, setDarkMode] = useState(isDark);
   const [useSystemTheme, setUseSystemTheme] = useState(mode === 'system');
-  const [notifications, setNotifications] = useState(false); // Initial state set to false, will be updated by useEffect
+  const [notifications, setNotifications] = useState(false);
 
   useEffect(() => {
     setDarkMode(isDark);
@@ -115,142 +58,210 @@ export default function Settings() {
   }, [isDark, mode]);
 
   useEffect(() => {
-    const checkNotificationStatus = async () => {
-      const { status } = await Notifications.getPermissionsAsync();
-      if (status === 'granted') {
-        setNotifications(true);
-      } else {
-        setNotifications(false);
-      }
-    };
-    checkNotificationStatus();
-  }, []); // Run once on mount
+    Notifications.getPermissionsAsync().then(({ status }) => {
+      setNotifications(status === 'granted');
+    });
+  }, []);
 
-  const handleToggleDarkMode = (value: boolean) => {
-    setDarkMode(value);
-    setMode(value ? 'dark' : 'light');
+  const handleToggleDarkMode = (v: boolean) => {
+    setDarkMode(v);
+    setMode(v ? 'dark' : 'light');
   };
 
-  const handleToggleSystemTheme = (value: boolean) => {
-    setUseSystemTheme(value);
-    if (value) {
-      setMode('system');
-      return;
-    }
-    setMode(isDark ? 'dark' : 'light');
+  const handleToggleSystemTheme = (v: boolean) => {
+    setUseSystemTheme(v);
+    setMode(v ? 'system' : isDark ? 'dark' : 'light');
   };
 
-  const handleToggleNotifications = async (value: boolean) => {
-    if (value) {
+  const handleToggleNotifications = async (v: boolean) => {
+    if (v) {
       const status = await registerForPushNotificationsAsync();
-      if (status === 'granted') {
-        setNotifications(true);
-      } else {
-        setNotifications(false); // Keep it off if permission not granted
-      }
+      setNotifications(status === 'granted');
     } else {
       setNotifications(false);
-      // TODO: Implement logic to disable notifications if needed, though usually permissions are managed by OS
     }
   };
 
-  return (
-    <SafeAreaView className="flex-1" style={{ backgroundColor: palette.background }}>
-      <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
+  const sections = [
+    {
+      title: 'Appearance',
+      items: [
+        {
+          icon: 'phone-portrait-outline' as const,
+          color: '#8B5CF6',
+          label: 'Use System Theme',
+          toggle: true,
+          value: useSystemTheme,
+          onToggle: handleToggleSystemTheme,
+        },
+        {
+          icon: 'moon-outline' as const,
+          color: '#005EC4',
+          label: 'Dark Mode',
+          toggle: true,
+          value: darkMode,
+          onToggle: handleToggleDarkMode,
+        },
+      ],
+    },
+    {
+      title: 'Notifications',
+      items: [
+        {
+          icon: 'notifications-outline' as const,
+          color: '#F59E0B',
+          label: 'Push Notifications',
+          toggle: true,
+          value: notifications,
+          onToggle: handleToggleNotifications,
+        },
+      ],
+    },
+    {
+      title: 'Account',
+      items: [
+        {
+          icon: 'language-outline' as const,
+          color: '#EC4899',
+          label: 'Language',
+          onPress: () => {},
+        },
+      ],
+    },
+    {
+      title: 'About',
+      items: [
+        {
+          icon: 'document-text-outline' as const,
+          color: '#64748B',
+          label: 'Privacy Policy',
+          onPress: () => {},
+        },
+        {
+          icon: 'information-circle-outline' as const,
+          color: '#64748B',
+          label: 'App Version',
+          value: '1.0.0',
+          onPress: () => {},
+        },
+      ],
+    },
+  ];
 
-      {/* Header */}
-      <View className="flex-row items-center px-6 py-4" style={{ backgroundColor: palette.card }}>
-        <TouchableOpacity
-          onPress={() => router.back()}
-          className="mr-4 rounded-xl p-2"
-          style={{ backgroundColor: palette.cardSoft }}>
-          <Ionicons name="arrow-back" size={22} color={palette.text} />
+  return (
+    <View style={[styles.root, { backgroundColor: palette.background }]}>
+      <StatusBar
+        translucent
+        backgroundColor="transparent"
+        barStyle={isDark ? 'light-content' : 'dark-content'}
+      />
+
+      {/* ── Header ── */}
+      <View
+        style={[styles.header, { paddingTop: insets.top + 10, borderBottomColor: palette.border }]}>
+        <TouchableOpacity onPress={() => router.back()} hitSlop={10}>
+          <Ionicons name="chevron-back" size={26} color={palette.text} />
         </TouchableOpacity>
-        <Text className="font-n-black text-lg" style={{ color: palette.text }}>
-          Settings
-        </Text>
+        <Text style={[styles.headerTitle, { color: palette.text }]}>Settings</Text>
+        <View style={{ width: 26 }} />
       </View>
 
-      <ScrollView showsVerticalScrollIndicator={false} className="mt-4 px-4">
-        {/* General Settings */}
-        <View
-          className="mb-6 rounded-xl"
-          style={{ borderColor: palette.border, backgroundColor: palette.card }}>
-          <Text
-            className="px-5 pt-4 font-n-bold text-xs uppercase tracking-widest"
-            style={{ color: palette.textMuted }}>
-            General
-          </Text>
-          <SettingsRow
-            icon="phone-portrait-outline"
-            label="Use System Theme"
-            toggle
-            onToggle={handleToggleSystemTheme}
-            toggleValue={useSystemTheme}
-          />
-          <SettingsRow
-            icon="moon-outline"
-            label="Dark Mode"
-            toggle
-            onToggle={handleToggleDarkMode}
-            toggleValue={darkMode}
-          />
-          <SettingsRow
-            icon="notifications-outline"
-            label="Notifications"
-            toggle
-            onToggle={handleToggleNotifications}
-            toggleValue={notifications}
-            isLast
-          />
-        </View>
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={{ paddingBottom: insets.bottom + 100 }}>
+        {sections.map((section) => (
+          <View key={section.title} style={styles.sectionBlock}>
+            <Text style={[styles.sectionTitle, { color: palette.textMuted }]}>{section.title}</Text>
+            {section.items.map((item: any, i: number) => {
+              const isLast = i === section.items.length - 1;
+              return (
+                <TouchableOpacity
+                  key={item.label}
+                  style={[
+                    styles.row,
+                    !isLast && {
+                      borderBottomWidth: StyleSheet.hairlineWidth,
+                      borderBottomColor: palette.border,
+                    },
+                  ]}
+                  onPress={item.onPress}
+                  activeOpacity={item.toggle ? 1 : 0.65}
+                  disabled={item.toggle}>
+                  {/* Icon */}
+                  <View
+                    style={[styles.rowIcon, { backgroundColor: (item.color || '#64748B') + '18' }]}>
+                    <Ionicons name={item.icon} size={18} color={item.color || '#64748B'} />
+                  </View>
 
-        {/* Account Settings */}
-        <View
-          className="mb-6 rounded-xl"
-          style={{ borderColor: palette.border, backgroundColor: palette.card }}>
-          <Text
-            className="px-5 pt-4 font-n-bold text-xs uppercase tracking-widest"
-            style={{ color: palette.textMuted }}>
-            Account
-          </Text>
-          <SettingsRow
-            icon="person-outline"
-            label="Edit Profile"
-            onPress={() => router.push('/(dm-modal)/edit_profile')}
-          />
-          <SettingsRow
-            icon="language-outline"
-            label="Language"
-            onPress={() => console.log('Change Language')}
-            isLast
-          />
-        </View>
+                  {/* Label */}
+                  <Text style={[styles.rowLabel, { color: palette.text }]}>{item.label}</Text>
 
-        {/* Legal & About */}
-        <View
-          className="mb-6 rounded-xl"
-          style={{ borderColor: palette.border, backgroundColor: palette.card }}>
-          <Text
-            className="px-5 pt-4 font-n-bold text-xs uppercase tracking-widest"
-            style={{ color: palette.textMuted }}>
-            Legal & About
-          </Text>
-          <SettingsRow
-            icon="document-text-outline"
-            label="Privacy Policy"
-            onPress={() => console.log('View Privacy Policy')}
-          />
-          <SettingsRow
-            icon="information-circle-outline"
-            label="App Version"
-            onPress={() => console.log('Show App Version')}
-            isLast
-          />
-        </View>
-
-        <View className="h-20" />
+                  {/* Right side */}
+                  {item.toggle ? (
+                    <Switch
+                      onValueChange={item.onToggle}
+                      value={item.value as boolean}
+                      trackColor={{ false: palette.border, true: '#005EC4' }}
+                      thumbColor="#FFFFFF"
+                    />
+                  ) : (item as any).value && typeof (item as any).value === 'string' ? (
+                    <Text style={[styles.rowValue, { color: palette.textMuted }]}>
+                      {(item as any).value}
+                    </Text>
+                  ) : (
+                    <Ionicons
+                      name="chevron-forward"
+                      size={16}
+                      color={palette.textMuted}
+                      style={{ opacity: 0.4 }}
+                    />
+                  )}
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        ))}
       </ScrollView>
-    </SafeAreaView>
+    </View>
   );
 }
+
+const styles = StyleSheet.create({
+  root: { flex: 1 },
+
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 20,
+    paddingBottom: 14,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  headerTitle: { fontFamily: 'Cabinet-Bold', fontSize: 20, letterSpacing: -0.3 },
+
+  sectionBlock: { paddingHorizontal: 20, marginTop: 28 },
+  sectionTitle: {
+    fontFamily: 'NunitoBold',
+    fontSize: 11,
+    letterSpacing: 0.5,
+    textTransform: 'uppercase',
+    marginBottom: 10,
+  },
+
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 13,
+    gap: 14,
+  },
+  rowIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  rowLabel: { fontFamily: 'NunitoSemiBold', fontSize: 15, flex: 1 },
+  rowValue: { fontFamily: 'Nunito', fontSize: 14 },
+});

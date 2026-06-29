@@ -299,13 +299,13 @@ export default function Home() {
       {/* HEADER */}
       <View className="flex-row items-center justify-between px-6 pb-2 pt-4">
         <View>
+          <Text className="font-header text-2xl" style={{ color: palette.text }}>
+            Atlas
+          </Text>
           <Text
             className="font-n-bold text-xs uppercase tracking-widest"
             style={{ color: palette.textMuted }}>
             {format(selectedDate, 'EEEE, MMMM d, yyyy')}
-          </Text>
-          <Text className="font-header text-2xl" style={{ color: palette.text }}>
-            Atlas
           </Text>
         </View>
 

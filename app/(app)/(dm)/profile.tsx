@@ -33,19 +33,12 @@ export default function Profile() {
       <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
 
       <SafeAreaView className="flex-1" style={{ backgroundColor: palette.background }}>
-        <View
-          className="flex-row items-center justify-between px-6 py-4"
-          style={{
-            backgroundColor: palette.card,
-          }}>
-          <Text className="font-n-black text-lg" style={{ color: palette.text }}>
+        <View className="flex-row items-center justify-between px-6 py-4">
+          <Text className="font-header text-2xl" style={{ color: palette.text }}>
             My Profile
           </Text>
           <View className="flex-row items-center gap-3">
-            <TouchableOpacity
-              onPress={() => router.push('/settings')}
-              className="rounded-xl p-2"
-              style={{ backgroundColor: palette.chip }}>
+            <TouchableOpacity onPress={() => router.push('/settings')} className="rounded-xl p-2">
               <Ionicons name="settings-outline" size={22} color={palette.text} />
             </TouchableOpacity>
           </View>
@@ -57,7 +50,6 @@ export default function Profile() {
             style={{
               borderBottomWidth: 0.3,
               borderBottomColor: palette.border,
-              backgroundColor: palette.card,
             }}>
             <View className="rounded-[45px] border-4 p-1" style={{ borderColor: palette.chip }}>
               {user?.avatar ? (

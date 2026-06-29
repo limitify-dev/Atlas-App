@@ -15,13 +15,14 @@ import { Ionicons } from '@expo/vector-icons';
 import { format } from 'date-fns';
 import { AcademicResourceItem } from '@/api/services/academics.service';
 import { useTheme } from '@/context/ThemeContext';
+import { useParentChildren } from '@/hooks/useParentChildren';
 
 type Props = {
   title: string;
   subtitle: string;
   queryKey: string;
   icon: keyof typeof Ionicons.glyphMap;
-  fetcher: () => Promise<AcademicResourceItem[]>;
+  fetcher: (filters?: { studentId?: string; term?: string }) => Promise<AcademicResourceItem[]>;
   emptyTitle: string;
   emptyDescription: string;
 };
@@ -62,10 +63,15 @@ export function ParentAcademicResourceScreen({
   const { palette, isDark } = useTheme();
   const router = useRouter();
   const queryClient = useQueryClient();
+  const { data: children = [] } = useParentChildren();
+  const [selectedStudentId, setSelectedStudentId] = React.useState<string | undefined>(undefined);
+  const [selectedTerm, setSelectedTerm] = React.useState<string | undefined>(undefined);
+
+  const terms = ['Term 1', 'Term 2', 'Term 3'];
 
   const { data, isLoading, isRefetching } = useQuery({
-    queryKey: ['parent', 'academics', queryKey],
-    queryFn: fetcher,
+    queryKey: ['parent', 'academics', queryKey, selectedStudentId || 'all', selectedTerm || 'all'],
+    queryFn: () => fetcher({ studentId: selectedStudentId, term: selectedTerm }),
     refetchInterval: 30000,
   });
 
@@ -83,6 +89,65 @@ export function ParentAcademicResourceScreen({
             <Text className="font-header text-xl" style={{ color: palette.text }}>{title}</Text>
             <Text className="text-xs" style={{ color: palette.textMuted }}>{subtitle}</Text>
           </View>
+        </View>
+        {children.length > 0 && (
+          <View className="mt-3 flex-row flex-wrap gap-2">
+            <TouchableOpacity
+              className="rounded-full px-3 py-1.5"
+              style={{
+                backgroundColor: !selectedStudentId ? palette.primary : palette.cardSoft,
+              }}
+              onPress={() => setSelectedStudentId(undefined)}>
+              <Text
+                className="text-xs font-n-semibold"
+                style={{ color: !selectedStudentId ? '#ffffff' : palette.text }}>
+                All Children
+              </Text>
+            </TouchableOpacity>
+            {children.map((child) => (
+              <TouchableOpacity
+                key={child.id}
+                className="rounded-full px-3 py-1.5"
+                style={{
+                  backgroundColor:
+                    selectedStudentId === child.id ? palette.primary : palette.cardSoft,
+                }}
+                onPress={() => setSelectedStudentId(child.id)}>
+                <Text
+                  className="text-xs font-n-semibold"
+                  style={{
+                    color: selectedStudentId === child.id ? '#ffffff' : palette.text,
+                  }}>
+                  {child.firstName}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        )}
+        <View className="mt-2 flex-row flex-wrap gap-2">
+          <TouchableOpacity
+            className="rounded-full px-3 py-1.5"
+            style={{ backgroundColor: !selectedTerm ? palette.primary : palette.cardSoft }}
+            onPress={() => setSelectedTerm(undefined)}>
+            <Text className="text-xs font-n-semibold" style={{ color: !selectedTerm ? '#fff' : palette.text }}>
+              All Terms
+            </Text>
+          </TouchableOpacity>
+          {terms.map((term) => (
+            <TouchableOpacity
+              key={term}
+              className="rounded-full px-3 py-1.5"
+              style={{
+                backgroundColor: selectedTerm === term ? palette.primary : palette.cardSoft,
+              }}
+              onPress={() => setSelectedTerm(term)}>
+              <Text
+                className="text-xs font-n-semibold"
+                style={{ color: selectedTerm === term ? '#fff' : palette.text }}>
+                {term}
+              </Text>
+            </TouchableOpacity>
+          ))}
         </View>
       </View>
 

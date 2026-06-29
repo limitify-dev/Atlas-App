@@ -65,6 +65,7 @@ export interface Student {
     name: string;
     level: number;
     educationLevel: string;
+    code: string;
   };
   section: {
     id: string;

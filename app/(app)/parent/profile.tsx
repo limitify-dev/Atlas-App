@@ -1,129 +1,249 @@
 import React from 'react';
-import { View, Text, StatusBar, ScrollView, TouchableOpacity } from 'react-native';
+import { View, Text, StatusBar, ScrollView, TouchableOpacity, StyleSheet } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CachedImage as Image } from '@/components/ui/CachedImage';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { ProfileInfo, ProfileRow } from '@/components/ui/Profile';
 import { useAuth } from '@/context/AuthContext';
 import { useTheme } from '@/context/ThemeContext';
 import { router } from 'expo-router';
+import { format } from 'date-fns';
+
+const ROLE_MAP: Record<string, string> = {
+  DM: 'Discipline Master',
+  ADMIN: 'Administrator',
+  STUDENT: 'Student',
+  PARENT: 'Parent',
+  DOS: 'Director of Studies',
+  TEACHER: 'Teacher',
+};
+
+function formatRole(role?: string) {
+  return ROLE_MAP[role || ''] || role || 'User';
+}
+
+function joinedYear(date?: Date | string) {
+  if (!date) return 'N/A';
+  try {
+    return format(new Date(date), 'yyyy');
+  } catch {
+    return 'N/A';
+  }
+}
 
 export default function Profile() {
   const { signOut, session } = useAuth();
   const { palette, isDark } = useTheme();
+  const insets = useSafeAreaInsets();
   const user = session?.user;
+  const initial = (user?.name?.[0] || '?').toUpperCase();
 
-  // Format role for display
-  const formatRole = (role: string) => {
-    const roleMap: Record<string, string> = {
-      DM: 'Discipline Master',
-      ADMIN: 'Administrator',
-      STUDENT: 'Student',
-      PARENT: 'Parent',
-      DOS: 'Director of Studies',
-    };
-    return roleMap[role] || role;
-  };
-
-  // Get year from createdAt
-  const getJoinedYear = (date: Date | string | undefined) => {
-    if (!date) return 'N/A';
-    const d = new Date(date);
-    return d.getFullYear().toString();
-  };
+  const infoRows = [
+    { icon: 'mail-outline', label: 'Email', value: user?.email },
+    { icon: 'call-outline', label: 'Phone', value: user?.phone },
+    { icon: 'person-outline', label: 'Username', value: user?.username },
+    { icon: 'school-outline', label: 'School', value: user?.schoolName },
+    { icon: 'calendar-outline', label: 'Member since', value: joinedYear(user?.createdAt) },
+  ].filter((r) => r.value);
 
   return (
-    <>
-      <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
+    <View style={[styles.root, { backgroundColor: palette.background }]}>
+      <StatusBar
+        translucent
+        backgroundColor="transparent"
+        barStyle={isDark ? 'light-content' : 'dark-content'}
+      />
 
-      <SafeAreaView className="flex-1" style={{ backgroundColor: palette.background }}>
-        {/* Header */}
-        <View
-          className="flex-row items-center justify-between px-6 py-4"
-          style={{ backgroundColor: palette.card }}>
-          <Text className="font-n-black text-lg" style={{ color: palette.text }}>
-            My Profile
-          </Text>
-          <View className="flex-row items-center gap-3">
-            <TouchableOpacity
-              onPress={() => router.push('/settings')}
-              className="rounded-xl p-2"
-              style={{ backgroundColor: palette.chip }}>
-              <Ionicons name="settings-outline" size={22} color={palette.text} />
-            </TouchableOpacity>
-          </View>
-        </View>
+      {/* ── Header ── */}
+      <View style={[styles.header, { paddingTop: insets.top + 10 }]}>
+        <Text style={[styles.headerUsername, { color: palette.text }]}>
+          {user?.username || user?.name || 'Profile'}
+        </Text>
+        <TouchableOpacity
+          style={styles.settingsBtn}
+          onPress={() => router.push('/settings')}
+          activeOpacity={0.75}>
+          <Ionicons name="settings-outline" size={20} color={palette.text} />
+        </TouchableOpacity>
+      </View>
 
-        <ScrollView showsVerticalScrollIndicator={false}>
-          {/* HERO */}
-          <View
-            className="items-center pb-6 pt-8"
-            style={{
-              borderBottomWidth: 0.3,
-              borderBottomColor: palette.border,
-              backgroundColor: palette.card,
-            }}>
-            <View className="rounded-[45px] border-4 p-1" style={{ borderColor: palette.chip }}>
-              {user?.avatar ? (
-                <Image source={{ uri: user.avatar }} className="h-32 w-32 rounded-[40px]" />
-              ) : (
-                <View
-                  className="h-32 w-32 items-center justify-center rounded-[40px]"
-                  style={{ backgroundColor: palette.chip }}>
-                  <Ionicons name="person" size={64} color={palette.textMuted} />
-                </View>
-              )}
-            </View>
-
-            <Text className="mt-4 font-n-semibold text-2xl" style={{ color: palette.text }}>
-              {user?.name || 'Unknown User'}
-            </Text>
-            <Text
-              className="mt-1 font-n-bold text-[10px] uppercase tracking-widest"
-              style={{ color: palette.textMuted }}>
-              {formatRole(user?.role || '')}
-              {user?.schoolName ? ` • ${user.schoolName}` : ''}
-            </Text>
-          </View>
-
-          {/* INFO STRIP */}
-          <View className="-mt-4 flex-row justify-between px-6">
-            <ProfileInfo label="Role" value={user?.role || 'N/A'} icon="shield-checkmark" />
-            <ProfileInfo label="Status" value={user?.status || 'N/A'} icon="pulse" />
-            <ProfileInfo label="Joined" value={getJoinedYear(user?.createdAt)} icon="calendar" />
-          </View>
-
-          {/* ACCOUNT SECTION */}
-          <View className="mt-10 px-6">
-            <Text className="mb-4 font-n-bold text-lg" style={{ color: palette.text }}>
-              Account Information
-            </Text>
-
-            <ProfileRow icon="mail" label="Email" value={user?.email || 'Not set'} />
-            <ProfileRow icon="call" label="Phone" value={user?.phone || 'Not set'} />
-            <ProfileRow icon="person" label="Username" value={user?.username || 'Not set'} />
-            {user?.schoolName && (
-              <ProfileRow icon="school" label="School" value={user.schoolName} />
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={{ paddingBottom: insets.bottom + 100 }}>
+        {/* ── Avatar + name ── */}
+        <View style={styles.heroBlock}>
+          {/* Avatar */}
+          <View style={styles.avatarWrap}>
+            {user?.avatar ? (
+              <Image source={{ uri: user.avatar }} style={styles.avatar} />
+            ) : (
+              <View style={[styles.avatarFallback, { backgroundColor: '#005EC418' }]}>
+                <Text style={[styles.avatarInitial, { color: '#005EC4' }]}>{initial}</Text>
+              </View>
             )}
           </View>
 
-          {/* ACTIONS */}
-          <View className="mt-10 px-6">
-            <Text className="mb-4 font-n-bold text-lg" style={{ color: palette.text }}>
-              Actions
+          <Text style={[styles.name, { color: palette.text }]}>{user?.name || 'Unknown User'}</Text>
+        </View>
+
+        {/* ── Stats strip ── */}
+        <View
+          style={[
+            styles.statsStrip,
+            { borderTopColor: palette.border, borderBottomColor: palette.border },
+          ]}>
+          <View style={styles.statItem}>
+            <Text style={[styles.statValue, { color: palette.text }]}>
+              {formatRole(user?.role)}
             </Text>
-
-            <TouchableOpacity
-              onPress={() => signOut()}
-              className="flex-row items-center rounded-xl bg-red-500/20 p-5">
-              <Ionicons name="log-out-outline" size={22} color="#ef4444" />
-              <Text className="ml-4 font-n-bold text-base text-red-600">Log Out</Text>
-            </TouchableOpacity>
+            <Text style={[styles.statLabel, { color: palette.textMuted }]}>Role</Text>
           </View>
+          <View style={[styles.statDivider, { backgroundColor: palette.border }]} />
+          <View style={[styles.statDivider, { backgroundColor: palette.border }]} />
+          <View style={styles.statItem}>
+            <Text style={[styles.statValue, { color: palette.text }]}>
+              {joinedYear(user?.createdAt)}
+            </Text>
+            <Text style={[styles.statLabel, { color: palette.textMuted }]}>Joined</Text>
+          </View>
+        </View>
 
-          <View className="h-20" />
-        </ScrollView>
-      </SafeAreaView>
-    </>
+        {/* ── Edit profile button ── */}
+        <View style={styles.editRow}>
+          <TouchableOpacity
+            style={[styles.editBtn, { borderColor: palette.border }]}
+            onPress={() => router.push('/(dm-modal)/edit_profile')}
+            activeOpacity={0.75}>
+            <Text style={[styles.editBtnText, { color: palette.text }]}>Edit Profile</Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* ── Account info ── */}
+        <View style={styles.sectionBlock}>
+          <Text style={[styles.sectionTitle, { color: palette.textMuted }]}>
+            Account Information
+          </Text>
+          {infoRows.map((row, i) => (
+            <View
+              key={row.label}
+              style={[
+                styles.infoRow,
+                i < infoRows.length - 1 && {
+                  borderBottomWidth: StyleSheet.hairlineWidth,
+                  borderBottomColor: palette.border,
+                },
+              ]}>
+              <View style={[styles.infoIconBox, { backgroundColor: '#005EC410' }]}>
+                <Ionicons name={row.icon as any} size={16} color="#005EC4" />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.infoLabel, { color: palette.textMuted }]}>{row.label}</Text>
+                <Text style={[styles.infoValue, { color: palette.text }]} numberOfLines={1}>
+                  {row.value}
+                </Text>
+              </View>
+            </View>
+          ))}
+        </View>
+
+        {/* ── Sign out ── */}
+        <View style={styles.sectionBlock}>
+          <Text style={[styles.sectionTitle, { color: palette.textMuted }]}>Account</Text>
+          <TouchableOpacity
+            style={[styles.signOutRow]}
+            onPress={() => signOut()}
+            activeOpacity={0.7}>
+            <View style={[styles.infoIconBox, { backgroundColor: '#EF444414' }]}>
+              <Ionicons name="log-out-outline" size={16} color="#EF4444" />
+            </View>
+            <Text style={[styles.signOutText]}>Sign Out</Text>
+          </TouchableOpacity>
+        </View>
+      </ScrollView>
+    </View>
   );
 }
+
+const styles = StyleSheet.create({
+  root: { flex: 1 },
+
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 20,
+    paddingBottom: 12,
+  },
+  headerUsername: { fontFamily: 'Cabinet-Bold', fontSize: 22, letterSpacing: -0.3 },
+  settingsBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+
+  heroBlock: { alignItems: 'center', paddingTop: 20, paddingBottom: 24, paddingHorizontal: 20 },
+  avatarWrap: { marginBottom: 14 },
+  avatar: { width: 96, height: 96, borderRadius: 48 },
+  avatarFallback: {
+    width: 96,
+    height: 96,
+    borderRadius: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarInitial: { fontFamily: 'Cabinet-Black', fontSize: 38 },
+  name: { fontFamily: 'Cabinet-Bold', fontSize: 22, letterSpacing: -0.3, marginBottom: 4 },
+  roleText: { fontFamily: 'NunitoSemiBold', fontSize: 14 },
+  schoolRow: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 6 },
+  schoolText: { fontFamily: 'Nunito', fontSize: 13 },
+
+  statsStrip: {
+    flexDirection: 'row',
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    paddingVertical: 16,
+  },
+  statItem: { flex: 1, alignItems: 'center', gap: 4 },
+  statValue: { fontFamily: 'NunitoBold', fontSize: 14 },
+  statLabel: { fontFamily: 'Nunito', fontSize: 11 },
+  statDivider: { width: StyleSheet.hairlineWidth, height: 32 },
+
+  editRow: { paddingHorizontal: 20, paddingVertical: 16 },
+  editBtn: {
+    borderWidth: 1.5,
+    borderRadius: 10,
+    paddingVertical: 10,
+    alignItems: 'center',
+  },
+  editBtnText: { fontFamily: 'NunitoBold', fontSize: 14 },
+
+  sectionBlock: { paddingHorizontal: 20, marginBottom: 24 },
+  sectionTitle: {
+    fontFamily: 'NunitoBold',
+    fontSize: 11,
+    letterSpacing: 0.5,
+    textTransform: 'uppercase',
+    marginBottom: 12,
+  },
+
+  infoRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 12,
+    gap: 14,
+  },
+  infoIconBox: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  infoLabel: { fontFamily: 'Nunito', fontSize: 11, marginBottom: 2 },
+  infoValue: { fontFamily: 'NunitoSemiBold', fontSize: 14 },
+
+  signOutRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 12, gap: 14 },
+  signOutText: { fontFamily: 'NunitoBold', fontSize: 15, color: '#EF4444' },
+});

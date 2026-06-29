@@ -397,7 +397,7 @@ const MessageInput = ({
             alignItems: 'center',
             paddingHorizontal: 8,
             paddingVertical: 8,
-            gap: 8,
+            gap: 2,
             backgroundColor: keyboardBg,
           }}>
           {/* + / keyboard toggle */}
@@ -419,8 +419,8 @@ const MessageInput = ({
               flex: 1,
               flexDirection: 'row',
               alignItems: 'center',
-              height: 36,
-              borderRadius: 18,
+              height: 40,
+              borderRadius: 15,
               paddingHorizontal: 14,
               backgroundColor: inputPillBg,
               borderWidth: 0.5,
@@ -554,8 +554,8 @@ export default function ChatScreen() {
     resolvedConversation?.members?.find((m: any) => m.id === userId)?.role || params.myRole || '';
   const isReadOnlyChannel =
     effectiveConversationType === 'CHANNEL' &&
-      ((resolvedConversation?.isReadOnly ?? params.isReadOnly === '1')) &&
-      effectiveMyRole !== 'ADMIN';
+    (resolvedConversation?.isReadOnly ?? params.isReadOnly === '1') &&
+    effectiveMyRole !== 'ADMIN';
   const isGroupConversation = effectiveConversationType === 'GROUP';
 
   const headerName = useMemo(() => {
@@ -596,9 +596,7 @@ export default function ChatScreen() {
     const role = String(session?.user?.role || '').toUpperCase();
     const userType = String(session?.user?.userType || '').toUpperCase();
     const isParent = role === 'PARENT' || userType === 'PARENT';
-    const target = (isParent
-      ? '/(app)/parent/communication'
-      : '/(app)/(dm)/communication') as any;
+    const target = (isParent ? '/(app)/parent/communication' : '/(app)/(dm)/communication') as any;
     const nav = router as any;
 
     // Prefer dismissing back to an existing Atlas Connect screen to avoid duplicates.

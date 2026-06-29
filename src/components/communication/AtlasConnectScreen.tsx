@@ -8,12 +8,13 @@ import {
   RefreshControl,
   TextInput,
   ScrollView,
+  StyleSheet,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Ionicons, Feather, MaterialCommunityIcons } from '@expo/vector-icons';
-import { formatDistanceToNow } from 'date-fns';
+import { Ionicons, Feather } from '@expo/vector-icons';
+import { format } from 'date-fns';
 import { chatService, Conversation } from '@/api/services/chat.service';
 import { getDisplayRole } from '@/lib/formatRole';
 import { useAuth } from '@/context/AuthContext';
@@ -21,7 +22,23 @@ import { useSocket } from '@/context/SocketContext';
 import { useTheme } from '@/context/ThemeContext';
 import { CachedImage as Image } from '@/components/ui/CachedImage';
 
-type ThreadFilter = 'all' | 'channels' | 'groups' | 'direct';
+// ── Helpers ──
+function shortTime(dateStr?: string | null): string {
+  if (!dateStr) return '';
+  try {
+    const d = new Date(dateStr);
+    const now = new Date();
+    const diffDays = Math.floor((now.getTime() - d.getTime()) / 86_400_000);
+    if (diffDays === 0) return format(d, 'h:mm a');
+    if (diffDays === 1) return 'Yesterday';
+    if (diffDays < 7) return format(d, 'EEE');
+    return format(d, 'MMM d');
+  } catch {
+    return '';
+  }
+}
+
+const ACCENT_COLORS = ['#005EC4', '#10B981', '#F59E0B', '#8B5CF6', '#EC4899', '#EF4444'];
 
 export function AtlasConnectScreen() {
   const router = useRouter();
@@ -29,46 +46,40 @@ export function AtlasConnectScreen() {
   const { session } = useAuth();
   const { socket, isUserOnline } = useSocket();
   const { isDark, palette } = useTheme();
+  const insets = useSafeAreaInsets();
 
-  const [searchQuery, setSearchQuery] = useState('');
+  const [search, setSearch] = useState('');
   const [refreshing, setRefreshing] = useState(false);
-  const [threadFilter, setThreadFilter] = useState<ThreadFilter>('all');
 
   const { data: conversationsData, isLoading } = useQuery({
     queryKey: ['conversations'],
-    queryFn: async () => {
-      const res = await chatService.getConversations(1, 100);
-      return res.data;
-    },
-    refetchInterval: 10000,
+    queryFn: async () => (await chatService.getConversations(1, 100)).data,
+    refetchInterval: 10_000,
   });
 
   const { data: schoolChannelData } = useQuery({
     queryKey: ['conversations', 'school-channel'],
     queryFn: async () => (await chatService.getSchoolChannel()).data,
-    staleTime: 60000,
+    staleTime: 60_000,
   });
 
   useEffect(() => {
     if (!socket) return;
-
-    const syncInbox = () => {
+    const sync = () => {
       queryClient.invalidateQueries({ queryKey: ['conversations'] });
       queryClient.invalidateQueries({ queryKey: ['unreadCount'] });
     };
-
-    socket.on('conversation_updated', syncInbox);
-    socket.on('new_message', syncInbox);
-    socket.on('messages_read', syncInbox);
-
+    socket.on('conversation_updated', sync);
+    socket.on('new_message', sync);
+    socket.on('messages_read', sync);
     return () => {
-      socket.off('conversation_updated', syncInbox);
-      socket.off('new_message', syncInbox);
-      socket.off('messages_read', syncInbox);
+      socket.off('conversation_updated', sync);
+      socket.off('new_message', sync);
+      socket.off('messages_read', sync);
     };
   }, [socket, queryClient]);
 
-  const fallbackSchoolChannelName = `${session?.user?.schoolName || 'School'} Announcements`;
+  const fallbackChannelName = `${session?.user?.schoolName || 'School'} Announcements`;
   const schoolLogo = session?.user?.schoolLogo || '';
 
   const conversations: Conversation[] = useMemo(() => {
@@ -76,109 +87,70 @@ export function AtlasConnectScreen() {
       ? conversationsData
       : conversationsData?.data || [];
 
-    const hasSchoolChannel = schoolChannelData
-      ? list.some((c) => c.id === schoolChannelData.id)
-      : true;
-
     const merged = [...list];
-
-    if (schoolChannelData && !hasSchoolChannel) {
-      merged.unshift({
-        ...schoolChannelData,
-        type: 'CHANNEL',
-        isReadOnly: true,
-      });
+    if (schoolChannelData && !list.some((c) => c.id === schoolChannelData.id)) {
+      merged.unshift({ ...schoolChannelData, type: 'CHANNEL', isReadOnly: true });
     }
 
-    return merged.sort((a, b) => {
-      const dateA = new Date(a.lastMessageAt || a.createdAt).getTime();
-      const dateB = new Date(b.lastMessageAt || b.createdAt).getTime();
-      return dateB - dateA;
-    });
+    return merged.sort(
+      (a, b) =>
+        new Date(b.lastMessageAt || b.createdAt).getTime() -
+        new Date(a.lastMessageAt || a.createdAt).getTime()
+    );
   }, [conversationsData, schoolChannelData]);
 
   const getTitle = useCallback(
     (item: Conversation) => {
       if (item.type === 'DIRECT') return item.participant?.name || 'Direct Message';
-      if (item.type === 'CHANNEL') return item.name || fallbackSchoolChannelName;
+      if (item.type === 'CHANNEL') return item.name || fallbackChannelName;
       return item.name || 'Group';
     },
-    [fallbackSchoolChannelName]
+    [fallbackChannelName]
   );
 
-  const filteredConversations = useMemo(() => {
-    const query = searchQuery.toLowerCase();
+  const getPreview = (item: Conversation): string => {
+    const content = (item.lastMessage?.content || '').trim();
+    if (!content) {
+      if (item.type === 'DIRECT') return getDisplayRole(item.participant) || 'Tap to chat';
+      if (item.type === 'CHANNEL') return 'Announcements only';
+      return `${item.memberCount || 0} members`;
+    }
+    const isMe = item.lastMessage?.senderId === session?.user?.id;
+    const prefix = isMe
+      ? 'You: '
+      : item.type !== 'DIRECT'
+        ? `${(item.lastMessage?.senderName || '').split(' ')[0]}: `
+        : '';
+    const trimmed = content.length > 38 ? content.slice(0, 38).trimEnd() + '…' : content;
+    return prefix + trimmed;
+  };
 
-    return conversations.filter((item) => {
-      const title = getTitle(item).toLowerCase();
-      const matchText =
-        title.includes(query) || (item.lastMessage?.content || '').toLowerCase().includes(query);
+  const filtered = useMemo(() => {
+    const q = search.toLowerCase();
+    return conversations.filter(
+      (c) =>
+        getTitle(c).toLowerCase().includes(q) ||
+        (c.lastMessage?.content || '').toLowerCase().includes(q)
+    );
+  }, [conversations, getTitle, search]);
 
-      if (!matchText) return false;
-
-      if (threadFilter === 'channels') return item.type === 'CHANNEL';
-      if (threadFilter === 'groups') return item.type === 'GROUP';
-      if (threadFilter === 'direct') return item.type === 'DIRECT';
-      return true;
-    });
-  }, [conversations, getTitle, searchQuery, threadFilter]);
-
-  const groupedConversations = useMemo(
-    () => ({
-      channels: filteredConversations.filter((c) => c.type === 'CHANNEL'),
-      groups: filteredConversations.filter((c) => c.type === 'GROUP'),
-      direct: filteredConversations.filter((c) => c.type === 'DIRECT'),
-    }),
-    [filteredConversations]
-  );
+  const channels = filtered.filter((c) => c.type === 'CHANNEL');
+  const groups = filtered.filter((c) => c.type === 'GROUP');
+  const directs = filtered.filter((c) => c.type === 'DIRECT');
+  const stories = [...channels, ...groups];
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ['conversations'] }),
       queryClient.invalidateQueries({ queryKey: ['conversations', 'school-channel'] }),
-      queryClient.invalidateQueries({ queryKey: ['unreadCount'] }),
     ]);
     setRefreshing(false);
   }, [queryClient]);
 
-  const formatTime = (dateStr: string | null | undefined) => {
-    if (!dateStr) return '';
-    try {
-      return formatDistanceToNow(new Date(dateStr), { addSuffix: true });
-    } catch {
-      return '';
-    }
-  };
-
-  const getShortName = (name?: string | null) => {
-    if (!name) return 'Someone';
-    return name.trim().split(/\s+/)[0] || 'Someone';
-  };
-
-  const getGroupPreview = (item: Conversation) => {
-    const sender =
-      item.lastMessage?.senderId && item.lastMessage.senderId === session?.user?.id
-        ? 'You'
-        : getShortName(item.lastMessage?.senderName);
-    const content = (item.lastMessage?.content || '').trim();
-    if (!content) return subtitleForConversation(item);
-    const maxLen = 34;
-    const trimmed = content.length > maxLen ? `${content.slice(0, maxLen).trimEnd()}...` : content;
-    return `${sender}: ${trimmed}`;
-  };
-
-  const subtitleForConversation = (item: Conversation) =>
-    item.type === 'DIRECT'
-      ? getDisplayRole(item.participant)
-      : item.type === 'CHANNEL'
-        ? 'Announcements only'
-        : `${item.memberCount || 0} members`;
-
   const openConversation = (item: Conversation) => {
     const title = getTitle(item);
     const myRole = item.members?.find((m) => m.id === session?.user?.id)?.role || '';
-
     router.push({
       pathname: '/(dm-modal)/chat',
       params: {
@@ -201,232 +173,382 @@ export function AtlasConnectScreen() {
     } as any);
   };
 
-  const renderConversation = ({ item }: { item: Conversation }) => {
-    const title = getTitle(item);
-    const subtitle = subtitleForConversation(item);
-    const lastMessagePreview =
-      item.type === 'GROUP'
-        ? getGroupPreview(item)
-        : item.lastMessage?.content || 'No messages yet';
-
-    return (
-      <TouchableOpacity
-        className="mb-3 flex-row items-center rounded-2xl px-3 py-3"
-        style={{ borderColor: palette.border, backgroundColor: palette.card }}
-        activeOpacity={0.85}
-        onPress={() => openConversation(item)}>
-        <View className="relative mr-3">
-          <View
-            className="h-[54px] w-[54px] items-center justify-center rounded-full"
-            style={{ backgroundColor: isDark ? '#1F2937' : '#E5E7EB' }}>
-            {item.type === 'CHANNEL' ? (
-              <MaterialCommunityIcons name="bullhorn" size={22} color="#0f766e" />
-            ) : item.type === 'GROUP' && (item.avatar || schoolLogo) ? (
-              <Image
-                source={{ uri: item.avatar || schoolLogo }}
-                style={{ width: '100%', height: '100%', borderRadius: 27 }}
-                resizeMode="cover"
-              />
-            ) : item.type === 'DIRECT' && item.participant?.avatar ? (
-              <Image
-                source={{ uri: item.participant.avatar }}
-                style={{ width: '100%', height: '100%', borderRadius: 27 }}
-                resizeMode="cover"
-              />
-            ) : (
-              <Ionicons name="person-outline" size={22} color={palette.textMuted} />
-            )}
-          </View>
-
-          {item.type === 'DIRECT' && isUserOnline(item.participant?.id) && (
-            <View
-              className="absolute -bottom-0.5 -right-0.5 h-3.5 w-3.5 rounded-full border-2"
-              style={{ backgroundColor: '#22C55E', borderColor: palette.card }}
-            />
-          )}
-        </View>
-
-        <View className="mr-2 flex-1">
-          <View className="mb-0.5 flex-row items-center justify-between">
-            <Text
-              className="flex-1 pr-2 font-n-bold text-sm"
-              style={{ color: palette.text }}
-              numberOfLines={1}>
-              {title}
-            </Text>
-            <Text className="text-[11px]" style={{ color: palette.textMuted }}>
-              {formatTime(item.lastMessage?.createdAt || item.lastMessageAt)}
-            </Text>
-          </View>
-
-          <Text
-            className="font-n-medium text-[12px]"
-            style={{ color: palette.textMuted }}
-            numberOfLines={1}>
-            {lastMessagePreview}
-          </Text>
-
-          <Text className="mt-1 font-n-medium text-[10px]" style={{ color: palette.textMuted }}>
-            {subtitle}
-          </Text>
-        </View>
-
-        {item.unreadCount > 0 && (
-          <View className="min-w-[24px] rounded-full bg-main px-2 py-1">
-            <Text className="text-center text-[10px] font-bold text-white">
-              {item.unreadCount > 99 ? '99+' : item.unreadCount}
-            </Text>
-          </View>
-        )}
-      </TouchableOpacity>
-    );
-  };
+  const getAvatarColor = (idx: number) => ACCENT_COLORS[idx % ACCENT_COLORS.length];
+  const openContacts = useCallback(() => {
+    router.push('/(dm-modal)/contacts' as any);
+  }, [router]);
 
   return (
-    <>
-      <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
-      <SafeAreaView
-        className="flex-1"
-        style={{ backgroundColor: palette.background }}
-        edges={['top']}>
-        {/* Background decor */}
-        <View className="absolute -left-12 top-1/4" style={{ transform: [{ rotate: '-15deg' }] }}>
-          <MaterialCommunityIcons
-            name="bullhorn-outline"
-            size={120}
-            color="rgba(0, 94, 196, 0.04)"
-          />
-        </View>
-        <View className="absolute -right-12 top-2/3" style={{ transform: [{ rotate: '15deg' }] }}>
-          <Ionicons name="chatbubble-ellipses-outline" size={120} color="rgba(0, 94, 196, 0.04)" />
-        </View>
+    <View style={[styles.root, { backgroundColor: palette.background }]}>
+      <StatusBar
+        translucent
+        backgroundColor="transparent"
+        barStyle={isDark ? 'light-content' : 'dark-content'}
+      />
 
-        <View className="px-5 pb-4 pt-2">
-          <Text className="font-header text-2xl" style={{ color: palette.text }}>
-            Atlas Connect
-          </Text>
-          <Text className="font-n-regular mt-0.5 text-sm" style={{ color: palette.textMuted }}>
-            Channels, groups and direct messages
-          </Text>
+      {/* ── Header ── */}
+      <View style={[styles.header, { paddingTop: insets.top + 10 }]}>
+        <Text style={[styles.headerTitle, { color: palette.text }]}>Messages</Text>
+        <TouchableOpacity style={[styles.composeBtn]} onPress={openContacts} activeOpacity={0.75}>
+          <Feather name="edit" size={18} color={palette.text} />
+        </TouchableOpacity>
+      </View>
+
+      {/* ── Search ── */}
+      <View style={[styles.searchRow, { backgroundColor: isDark ? '#ffffff0e' : '#0000000a' }]}>
+        <Ionicons name="search-outline" size={16} color={palette.textMuted} />
+        <TextInput
+          style={[styles.searchInput, { color: palette.text }]}
+          placeholder="Search"
+          placeholderTextColor={palette.textMuted}
+          value={search}
+          onChangeText={setSearch}
+          keyboardAppearance={isDark ? 'dark' : 'light'}
+        />
+        {search.length > 0 && (
+          <TouchableOpacity onPress={() => setSearch('')} hitSlop={8}>
+            <Ionicons name="close-circle" size={16} color={palette.textMuted} />
+          </TouchableOpacity>
+        )}
+      </View>
+
+      {isLoading ? (
+        <View style={styles.loader}>
+          <ActivityIndicator size="large" color="#005EC4" />
         </View>
-
-        <View className="px-5 pb-3">
-          <View
-            className="mb-3 flex-row items-center rounded-2xl px-4 py-3"
-            style={{ backgroundColor: palette.card }}>
-            <Feather name="search" size={18} color={palette.textMuted} />
-            <TextInput
-              className="font-n-regular ml-2 flex-1 text-sm"
-              style={{ color: palette.text }}
-              placeholder="Search chats..."
-              placeholderTextColor={palette.textMuted}
-              keyboardAppearance={isDark ? 'dark' : 'light'}
-              value={searchQuery}
-              onChangeText={setSearchQuery}
-            />
-            {searchQuery.length > 0 && (
-              <TouchableOpacity onPress={() => setSearchQuery('')}>
-                <Ionicons name="close-circle" size={18} color={palette.textMuted} />
-              </TouchableOpacity>
-            )}
-          </View>
-
-          <View className="flex-row rounded-xl p-1" style={{ backgroundColor: palette.card }}>
-            {[
-              { key: 'all', label: 'All' },
-              { key: 'channels', label: 'Channels' },
-              { key: 'groups', label: 'Groups' },
-              { key: 'direct', label: 'Direct' },
-            ].map((item) => (
-              <TouchableOpacity
-                key={item.key}
-                className={`mx-0.5 flex-1 rounded-lg px-1 py-2 ${threadFilter === item.key ? 'bg-main' : 'bg-transparent'}`}
-                onPress={() => setThreadFilter(item.key as ThreadFilter)}>
-                <Text
-                  numberOfLines={1}
-                  className={`text-center text-[11px] font-semibold ${threadFilter === item.key ? 'text-white' : ''}`}
-                  style={threadFilter === item.key ? undefined : { color: palette.textMuted }}>
-                  {item.label}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-        </View>
-
-        {isLoading ? (
-          <View className="flex-1 items-center justify-center">
-            <ActivityIndicator size="large" color={palette.primary} />
-          </View>
-        ) : (
-          <View className="flex-1">
+      ) : (
+        <ScrollView
+          style={{ flex: 1 }}
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={{ paddingBottom: insets.bottom + 100 }}
+          refreshControl={
+            <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#005EC4" />
+          }>
+          {/* ── Stories row (Channels + Groups) ── */}
+          {stories.length > 0 && (
             <ScrollView
-              contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 130 }}
-              refreshControl={
-                <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#005ec4" />
-              }>
-              <SectionBlock
-                title="Channels"
-                data={groupedConversations.channels}
-                renderConversation={renderConversation}
-              />
-              <SectionBlock
-                title="Groups"
-                data={groupedConversations.groups}
-                renderConversation={renderConversation}
-              />
-              <SectionBlock
-                title="Direct Messages"
-                data={groupedConversations.direct}
-                renderConversation={renderConversation}
-              />
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={{ flexGrow: 0 }}
+              contentContainerStyle={styles.storiesRow}>
+              {stories.map((item, idx) => {
+                const title = getTitle(item);
+                const accentColor = getAvatarColor(idx);
+                const hasUnread = item.unreadCount > 0;
+                return (
+                  <TouchableOpacity
+                    key={item.id}
+                    style={styles.storyItem}
+                    onPress={() => openConversation(item)}
+                    activeOpacity={0.8}>
+                    <View
+                      style={[
+                        styles.storyRing,
+                        { borderColor: hasUnread ? accentColor : 'transparent' },
+                      ]}>
+                      <View style={[styles.storyAvatar, { backgroundColor: accentColor + '18' }]}>
+                        {item.avatar || (item.type === 'GROUP' && schoolLogo) ? (
+                          <Image
+                            source={{ uri: item.avatar || schoolLogo }}
+                            style={{ width: '100%', height: '100%', borderRadius: 26 }}
+                          />
+                        ) : item.type === 'CHANNEL' ? (
+                          <Ionicons name="megaphone-outline" size={22} color={accentColor} />
+                        ) : (
+                          <Ionicons name="people-outline" size={22} color={accentColor} />
+                        )}
+                      </View>
+                    </View>
+                    {hasUnread && (
+                      <View style={[styles.storyBadge, { backgroundColor: accentColor }]}>
+                        <Text style={styles.storyBadgeText}>
+                          {item.unreadCount > 9 ? '9+' : item.unreadCount}
+                        </Text>
+                      </View>
+                    )}
+                    <Text style={[styles.storyName, { color: palette.text }]} numberOfLines={1}>
+                      {title}
+                    </Text>
+                    <Text style={[styles.storyType, { color: palette.textMuted }]}>
+                      {item.type === 'CHANNEL' ? 'Channel' : 'Group'}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+          )}
 
-              {filteredConversations.length === 0 && (
-                <View className="items-center pt-16">
-                  <Ionicons name="chatbubble-ellipses-outline" size={36} color="#94a3b8" />
-                  <Text className="mt-3 font-n-semibold text-gray-700">No conversations found</Text>
+          {/* ── Direct Messages ── */}
+          {directs.length > 0 && (
+            <View style={{ marginTop: stories.length > 0 ? 8 : 16 }}>
+              {stories.length > 0 && (
+                <View style={[styles.dmSectionHeader, { borderTopColor: palette.border }]}>
+                  <Text style={[styles.dmSectionLabel, { color: palette.textMuted }]}>
+                    Direct Messages
+                  </Text>
                 </View>
               )}
-            </ScrollView>
-          </View>
-        )}
+              {directs.map((item, i) => {
+                const title = getTitle(item);
+                const preview = getPreview(item);
+                const time = shortTime(item.lastMessage?.createdAt || item.lastMessageAt);
+                const online = isUserOnline(item.participant?.id);
+                const hasUnread = item.unreadCount > 0;
+                const isLast = i === directs.length - 1;
+                const accentColor = getAvatarColor(i);
 
-        <TouchableOpacity
-          className="absolute bottom-32 right-5 h-16 w-16 items-center justify-center rounded-full bg-main shadow-lg"
-          style={{
-            shadowColor: '#005ec4',
-            shadowOffset: { width: 0, height: 4 },
-            shadowOpacity: 0.3,
-            shadowRadius: 8,
-            elevation: 8,
-          }}
-          activeOpacity={0.8}
-          onPress={() => router.push('/(dm-modal)/contacts' as any)}>
-          <Feather name="edit" size={22} color="white" />
-        </TouchableOpacity>
-      </SafeAreaView>
-    </>
-  );
-}
+                return (
+                  <TouchableOpacity
+                    key={item.id}
+                    style={[
+                      styles.dmRow,
+                      !isLast && {
+                        borderBottomWidth: StyleSheet.hairlineWidth,
+                        borderBottomColor: palette.border,
+                      },
+                    ]}
+                    onPress={() => openConversation(item)}
+                    activeOpacity={0.6}>
+                    {/* Avatar */}
+                    <View style={styles.dmAvatarWrap}>
+                      <View style={[styles.dmAvatar, { backgroundColor: accentColor + '18' }]}>
+                        {item.participant?.avatar ? (
+                          <Image
+                            source={{ uri: item.participant.avatar }}
+                            style={{ width: '100%', height: '100%', borderRadius: 24 }}
+                          />
+                        ) : (
+                          <Text style={[styles.dmAvatarInitial, { color: accentColor }]}>
+                            {(title[0] || '?').toUpperCase()}
+                          </Text>
+                        )}
+                      </View>
+                      {online && (
+                        <View style={[styles.onlineDot, { borderColor: palette.background }]} />
+                      )}
+                    </View>
 
-function SectionBlock({
-  title,
-  data,
-  renderConversation,
-}: {
-  title: string;
-  data: Conversation[];
-  renderConversation: ({ item }: { item: Conversation }) => React.JSX.Element;
-}) {
-  const { palette } = useTheme();
-  if (data.length === 0) return null;
-  return (
-    <View className="mb-4">
-      <Text className={`mb-2 font-n-black text-sm`} style={{ color: palette.text }}>
-        {title}
-      </Text>
-      {data.map((item) => (
-        <View key={item.id}>{renderConversation({ item })}</View>
-      ))}
+                    {/* Text */}
+                    <View style={styles.dmText}>
+                      <View style={styles.dmTopRow}>
+                        <Text
+                          style={[
+                            styles.dmName,
+                            {
+                              color: palette.text,
+                              fontFamily: hasUnread ? 'NunitoBlack' : 'NunitoBold',
+                            },
+                          ]}
+                          numberOfLines={1}>
+                          {title}
+                        </Text>
+                        <Text
+                          style={[
+                            styles.dmTime,
+                            { color: hasUnread ? '#005EC4' : palette.textMuted },
+                          ]}>
+                          {time}
+                        </Text>
+                      </View>
+                      <Text
+                        style={[
+                          styles.dmPreview,
+                          {
+                            color: hasUnread ? palette.text : palette.textMuted,
+                            fontFamily: hasUnread ? 'NunitoSemiBold' : 'Nunito',
+                          },
+                        ]}
+                        numberOfLines={1}>
+                        {preview}
+                      </Text>
+                    </View>
+
+                    {/* Unread badge */}
+                    {hasUnread && (
+                      <View style={styles.unreadBadge}>
+                        <Text style={styles.unreadText}>
+                          {item.unreadCount > 99 ? '99+' : item.unreadCount}
+                        </Text>
+                      </View>
+                    )}
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          )}
+
+          {/* ── Empty ── */}
+          {filtered.length === 0 && (
+            <View style={styles.emptyBlock}>
+              <Ionicons name="chatbubble-ellipses-outline" size={44} color={palette.textMuted} />
+              <Text style={[styles.emptyText, { color: palette.textMuted }]}>
+                {search ? 'No results found' : 'No conversations yet'}
+              </Text>
+              {!search && (
+                <Text style={[styles.emptySubText, { color: palette.textMuted }]}>
+                  Start a direct message to reach teachers, staff, or parents.
+                </Text>
+              )}
+              {!search && (
+                <TouchableOpacity
+                  style={styles.emptyCta}
+                  onPress={openContacts}
+                  activeOpacity={0.85}>
+                  <Ionicons name="create-outline" size={16} color="white" />
+                  <Text style={styles.emptyCtaText}>Start a conversation</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+          )}
+        </ScrollView>
+      )}
     </View>
   );
 }
+
+const styles = StyleSheet.create({
+  root: { flex: 1 },
+
+  // Header
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 20,
+    paddingBottom: 12,
+  },
+  headerTitle: { fontFamily: 'Cabinet-Bold', fontSize: 24, letterSpacing: -0.5 },
+  composeBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+
+  // Search
+  searchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginHorizontal: 20,
+    marginBottom: 16,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    gap: 8,
+  },
+  searchInput: { flex: 1, fontFamily: 'Nunito', fontSize: 15 },
+
+  // Stories
+  storiesRow: { paddingHorizontal: 20, paddingVertical: 8, gap: 20, flexDirection: 'row' },
+  storyItem: { alignItems: 'center', width: 64, position: 'relative' },
+  storyRing: {
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    borderWidth: 2.5,
+    padding: 3,
+    marginBottom: 5,
+  },
+  storyAvatar: {
+    width: '100%',
+    height: '100%',
+    borderRadius: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  storyBadge: {
+    position: 'absolute',
+    top: 0,
+    right: 2,
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  storyBadgeText: { fontFamily: 'NunitoBlack', fontSize: 9, color: 'white' },
+  storyName: { fontFamily: 'NunitoSemiBold', fontSize: 11, textAlign: 'center' },
+  storyType: { fontFamily: 'Nunito', fontSize: 10, textAlign: 'center', marginTop: 1 },
+
+  // DM section divider
+  dmSectionHeader: {
+    paddingHorizontal: 20,
+    paddingTop: 16,
+    paddingBottom: 8,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  dmSectionLabel: {
+    fontFamily: 'NunitoBold',
+    fontSize: 11,
+    letterSpacing: 0.5,
+    textTransform: 'uppercase',
+  },
+
+  // DM rows
+  dmRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+    gap: 14,
+  },
+  dmAvatarWrap: { position: 'relative', flexShrink: 0 },
+  dmAvatar: {
+    width: 50,
+    height: 50,
+    borderRadius: 25,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  dmAvatarInitial: { fontFamily: 'Cabinet-Bold', fontSize: 20 },
+  onlineDot: {
+    position: 'absolute',
+    bottom: 1,
+    right: 1,
+    width: 13,
+    height: 13,
+    borderRadius: 7,
+    backgroundColor: '#22C55E',
+    borderWidth: 2,
+  },
+  dmText: { flex: 1 },
+  dmTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 3,
+  },
+  dmName: { fontSize: 15, flex: 1, marginRight: 8 },
+  dmTime: { fontFamily: 'Nunito', fontSize: 12 },
+  dmPreview: { fontSize: 13 },
+  unreadBadge: {
+    minWidth: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: '#005EC4',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 5,
+  },
+  unreadText: { fontFamily: 'NunitoBlack', fontSize: 10, color: 'white' },
+
+  // Misc
+  loader: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  emptyBlock: { alignItems: 'center', paddingTop: 80, paddingHorizontal: 24, gap: 12 },
+  emptyText: { fontFamily: 'NunitoSemiBold', fontSize: 15, textAlign: 'center' },
+  emptySubText: { fontFamily: 'Nunito', fontSize: 13, textAlign: 'center', lineHeight: 20 },
+  emptyCta: {
+    marginTop: 4,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderRadius: 999,
+    backgroundColor: '#005EC4',
+  },
+  emptyCtaText: { fontFamily: 'NunitoBold', fontSize: 14, color: 'white' },
+});

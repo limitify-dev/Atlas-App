@@ -9,13 +9,15 @@ import {
   SectionList,
   FlatList,
   Alert,
+  StyleSheet,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
-import { Ionicons, Feather, MaterialCommunityIcons } from '@expo/vector-icons';
+import { Ionicons } from '@expo/vector-icons';
 import { chatService, Contact } from '@/api/services/chat.service';
 import { getDisplayRole } from '@/lib/formatRole';
+import { getContactGroupKey } from '@/lib/staffRoles';
 import { AttendanceService } from '@/api/services/attendance.service';
 import { Classroom } from '@/types/api';
 import { useAuth } from '@/context/AuthContext';
@@ -24,13 +26,20 @@ import { useTheme } from '@/context/ThemeContext';
 
 const ROLE_LABELS: Record<string, string> = {
   ADMIN: 'Administration',
-  DOS: 'Director of Studies',
+  DOS: 'Academics (Director of Studies)',
   DM: 'Discipline Master',
+  BURSAR: 'Finance (Bursar)',
   TEACHER: 'Teachers',
   PARENT: 'Parents',
 };
+const ROLE_ORDER = ['ADMIN', 'DOS', 'DM', 'BURSAR', 'TEACHER', 'PARENT'];
+const ACCENT_COLORS = ['#005EC4', '#10B981', '#F59E0B', '#8B5CF6', '#EC4899', '#EF4444'];
 
-const ROLE_ORDER = ['ADMIN', 'DOS', 'DM', 'TEACHER', 'PARENT'];
+function avatarColor(name: string) {
+  let hash = 0;
+  for (let i = 0; i < name.length; i++) hash = name.charCodeAt(i) + ((hash << 5) - hash);
+  return ACCENT_COLORS[Math.abs(hash) % ACCENT_COLORS.length];
+}
 
 type ComposeMode = 'direct' | 'classroom';
 type ClassroomGroupOption = { id: string; code: string; title: string; subtitle: string };
@@ -39,94 +48,76 @@ export default function ContactsScreen() {
   const { palette, isDark } = useTheme();
   const router = useRouter();
   const { session } = useAuth();
-  const [searchQuery, setSearchQuery] = useState('');
+  const insets = useSafeAreaInsets();
+
+  const [search, setSearch] = useState('');
   const [mode, setMode] = useState<ComposeMode>('direct');
   const [creatingSectionId, setCreatingSectionId] = useState<string | null>(null);
   const [selectedClassroom, setSelectedClassroom] = useState<ClassroomGroupOption | null>(null);
 
   const allowClassroomGroups = ['SUPER_ADMIN', 'ADMIN', 'DOS', 'DM', 'TEACHER'].includes(
-    session?.user?.role || '',
+    session?.user?.role || ''
   );
 
   const { data: contacts = [], isLoading: contactsLoading } = useQuery({
     queryKey: ['contacts'],
-    queryFn: async () => {
-      const res = await chatService.getContacts();
-      return res.data;
-    },
+    queryFn: async () => (await chatService.getContacts()).data,
   });
 
   const { data: classrooms = [], isLoading: classroomsLoading } = useQuery({
     queryKey: ['classrooms', 'for-group-creation'],
     queryFn: async () => AttendanceService.getStudentsByClassroom(),
     enabled: allowClassroomGroups,
-    staleTime: 60000,
+    staleTime: 60_000,
   });
 
   const sections = useMemo(() => {
     const filtered = contacts.filter((c: Contact) =>
-      c.name.toLowerCase().includes(searchQuery.toLowerCase()),
+      c.name.toLowerCase().includes(search.toLowerCase())
     );
-
     const grouped = new Map<string, Contact[]>();
     for (const contact of filtered) {
-      const role = contact.role || 'OTHER';
-      if (!grouped.has(role)) {
-        grouped.set(role, []);
-      }
+      const role = getContactGroupKey(contact);
+      if (!grouped.has(role)) grouped.set(role, []);
       grouped.get(role)!.push(contact);
     }
-
-    return ROLE_ORDER.filter((role) => grouped.has(role)).map((role) => ({
-      title: ROLE_LABELS[role] || role,
-      data: grouped.get(role)!,
+    return ROLE_ORDER.filter((r) => grouped.has(r)).map((r) => ({
+      title: ROLE_LABELS[r] || r,
+      data: grouped.get(r)!,
     }));
-  }, [contacts, searchQuery]);
+  }, [contacts, search]);
 
   const classroomGroups = useMemo(() => {
     const deduped = new Map<string, Classroom>();
-
-    classrooms.forEach((classroom) => {
-      deduped.set(classroom.section.id, classroom);
-    });
-
-    const query = searchQuery.toLowerCase();
-
+    classrooms.forEach((c) => deduped.set(c.section.id, c));
+    const q = search.toLowerCase();
     return Array.from(deduped.values())
-      .map((classroom) => {
-        const gradeName = classroom.section.grade.name || '';
-        const sectionName = (classroom.section.name || '').replace(/\s+/g, '');
-        const code = sectionName;
+      .map((c) => {
+        const code = (c.section.name || '').replace(/\s+/g, '');
         return {
-          id: classroom.section.id,
+          id: c.section.id,
           code,
           title: `${code} Parents`,
-          subtitle: `${classroom.students.length} students in ${gradeName} ${sectionName}`,
+          subtitle: `${c.students.length} students · ${c.section.grade.name || ''} ${code}`,
         };
       })
-      .filter(
-        (item) =>
-          item.title.toLowerCase().includes(query) || item.subtitle.toLowerCase().includes(query),
-      )
+      .filter((i) => i.title.toLowerCase().includes(q) || i.subtitle.toLowerCase().includes(q))
       .sort((a, b) => a.code.localeCompare(b.code));
-  }, [classrooms, searchQuery]);
+  }, [classrooms, search]);
 
   const handleSelectContact = async (contact: Contact) => {
     try {
       const res = await chatService.getOrCreateConversation(contact.id);
-      const conversation = res.data;
-
       router.replace({
         pathname: '/(dm-modal)/chat',
         params: {
-          conversationId: conversation.id,
+          conversationId: res.data.id,
           participantName: contact.name,
           participantAvatar: contact.avatar || '',
           displayRole: getDisplayRole(contact),
         },
       } as any);
-    } catch (error) {
-      console.error('Failed to create conversation:', error);
+    } catch {
       Alert.alert('Error', 'Unable to open this chat right now.');
     }
   };
@@ -136,7 +127,6 @@ export default function ContactsScreen() {
       setCreatingSectionId(sectionId);
       const res = await chatService.createSectionGroup(sectionId);
       const group = res.data;
-
       router.replace({
         pathname: '/(dm-modal)/chat',
         params: {
@@ -149,224 +139,257 @@ export default function ContactsScreen() {
           myRole: 'ADMIN',
         },
       } as any);
-    } catch (error: any) {
-      console.error('Failed to create section group:', error);
-      Alert.alert('Error', error?.message || 'Unable to create classroom parent group.');
+    } catch (e: any) {
+      Alert.alert('Error', e?.message || 'Unable to create classroom parent group.');
     } finally {
       setCreatingSectionId(null);
     }
   };
 
-  const renderContact = ({ item }: { item: Contact }) => (
-    <TouchableOpacity
-      className="flex-row items-center px-5 py-3.5"
-      activeOpacity={0.7}
-      onPress={() => handleSelectContact(item)}>
-      <View
-        className="mr-3 h-11 w-11 items-center justify-center overflow-hidden rounded-full"
-        style={{ backgroundColor: isDark ? '#1F2937' : palette.primary }}>
-        {item.avatar ? (
-          <Image
-            source={{ uri: item.avatar }}
-            style={{ width: '100%', height: '100%' }}
-            resizeMode="cover"
-          />
-        ) : (
-          <Ionicons name="person-outline" size={18} color={isDark ? '#9CA3AF' : '#FFFFFF'} />
-        )}
-      </View>
-      <View className="flex-1">
-        <Text className="font-n-semibold text-[15px]" style={{ color: palette.text }}>{item.name}</Text>
-        <Text className="font-n-regular mt-0.5 text-xs capitalize" style={{ color: palette.textMuted }}>
-          {getDisplayRole(item)}
-        </Text>
-      </View>
-      <Feather name="message-circle" size={20} color={palette.textMuted} />
-    </TouchableOpacity>
-  );
+  const renderContact = ({ item }: { item: Contact }) => {
+    const color = avatarColor(item.name);
+    const initial = (item.name[0] || '?').toUpperCase();
+    return (
+      <TouchableOpacity
+        style={styles.contactRow}
+        activeOpacity={0.65}
+        onPress={() => handleSelectContact(item)}>
+        <View style={[styles.contactAvatar, { backgroundColor: color + '18' }]}>
+          {item.avatar ? (
+            <Image source={{ uri: item.avatar }} style={{ width: '100%', height: '100%', borderRadius: 22 }} />
+          ) : (
+            <Text style={[styles.contactInitial, { color }]}>{initial}</Text>
+          )}
+        </View>
+        <View style={styles.contactInfo}>
+          <Text style={[styles.contactName, { color: palette.text }]}>{item.name}</Text>
+          <Text style={[styles.contactRole, { color: palette.textMuted }]}>{getDisplayRole(item)}</Text>
+        </View>
+      </TouchableOpacity>
+    );
+  };
 
   const renderSectionHeader = ({ section: { title } }: { section: { title: string } }) => (
-    <View className="px-5 py-2" style={{ backgroundColor: palette.cardSoft }}>
-      <Text className="font-n-bold text-xs uppercase tracking-wider" style={{ color: palette.textMuted }}>{title}</Text>
+    <View style={[styles.sectionHeader, { backgroundColor: palette.background }]}>
+      <Text style={[styles.sectionTitle, { color: palette.textMuted }]}>{title}</Text>
     </View>
   );
 
   const renderClassroomItem = ({ item }: { item: ClassroomGroupOption }) => {
     const isCreating = creatingSectionId === item.id;
     const isSelected = selectedClassroom?.id === item.id;
-
     return (
       <TouchableOpacity
-        className={`mx-5 mb-3 rounded-2xl border p-4 ${
-          isSelected ? 'border-main' : ''
-        }`}
-        style={{
-          borderColor: isSelected ? palette.primary : palette.border,
-          backgroundColor: isSelected ? (isDark ? '#0F1D42' : '#EFF6FF') : palette.card,
-        }}
+        style={[
+          styles.classroomRow,
+          { borderBottomColor: palette.border },
+          isSelected && { backgroundColor: '#005EC408' },
+        ]}
         disabled={isCreating}
-        onPress={() => setSelectedClassroom(item)}>
-        <View className="flex-row items-center justify-between">
-          <View className="flex-1 pr-3">
-            <Text className="font-n-bold text-base" style={{ color: palette.text }}>{item.title}</Text>
-            <Text className="font-n-regular mt-1 text-xs" style={{ color: palette.textMuted }}>{item.subtitle}</Text>
-          </View>
-          {isCreating ? (
-            <ActivityIndicator size="small" color="#005ec4" />
-          ) : isSelected ? (
-            <Ionicons name="checkmark-circle" size={24} color="#005ec4" />
-          ) : (
-            <MaterialCommunityIcons name="account-group-outline" size={24} color="#005ec4" />
-          )}
+        activeOpacity={0.65}
+        onPress={() => setSelectedClassroom(isSelected ? null : item)}>
+        <View style={[styles.classroomIcon, { backgroundColor: '#005EC414' }]}>
+          <Ionicons name="people-outline" size={20} color="#005EC4" />
         </View>
+        <View style={{ flex: 1, marginLeft: 14 }}>
+          <Text style={[styles.classroomTitle, { color: palette.text }]}>{item.title}</Text>
+          <Text style={[styles.classroomSub, { color: palette.textMuted }]}>{item.subtitle}</Text>
+        </View>
+        {isCreating ? (
+          <ActivityIndicator size="small" color="#005EC4" />
+        ) : isSelected ? (
+          <Ionicons name="checkmark-circle" size={22} color="#005EC4" />
+        ) : (
+          <Ionicons name="chevron-forward" size={18} color={palette.textMuted} style={{ opacity: 0.4 }} />
+        )}
       </TouchableOpacity>
     );
   };
 
   return (
-    <>
-      <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
-      <SafeAreaView className="flex-1" style={{ backgroundColor: palette.background }} edges={['top']}>
-        <View
-          className="flex-row items-center px-4 py-3"
-          style={{ borderBottomWidth: 1, borderBottomColor: palette.border, backgroundColor: palette.card }}>
-          <TouchableOpacity onPress={() => router.back()} className="mr-3 p-1">
-            <Ionicons name="arrow-back" size={24} color={palette.text} />
+    <View style={[styles.root, { backgroundColor: palette.background }]}>
+      <StatusBar translucent backgroundColor="transparent" barStyle={isDark ? 'light-content' : 'dark-content'} />
+
+      {/* ── Header ── */}
+      <View style={[styles.header, { paddingTop: insets.top + 12, borderBottomColor: palette.border }]}>
+        <TouchableOpacity onPress={() => router.back()} hitSlop={10}>
+          <Ionicons name="chevron-down" size={26} color={palette.text} />
+        </TouchableOpacity>
+        <Text style={[styles.headerTitle, { color: palette.text }]}>New Message</Text>
+        <View style={{ width: 26 }} />
+      </View>
+
+      {/* ── To: field ── */}
+      <View style={[styles.toRow, { borderBottomColor: palette.border }]}>
+        <Text style={[styles.toLabel, { color: palette.textMuted }]}>To:</Text>
+        <TextInput
+          style={[styles.toInput, { color: palette.text }]}
+          placeholder="Search name or role…"
+          placeholderTextColor={palette.textMuted}
+          value={search}
+          onChangeText={setSearch}
+          autoFocus
+          keyboardAppearance={isDark ? 'dark' : 'light'}
+        />
+        {search.length > 0 && (
+          <TouchableOpacity onPress={() => setSearch('')} hitSlop={8}>
+            <Ionicons name="close-circle" size={18} color={palette.textMuted} />
           </TouchableOpacity>
-          <Text className="font-n-bold text-lg" style={{ color: palette.text }}>New Message</Text>
-        </View>
-
-        <View className="px-5 py-3">
-          {allowClassroomGroups && (
-            <View className="mb-3 flex-row rounded-xl p-1" style={{ backgroundColor: palette.cardSoft }}>
-              <TouchableOpacity
-                className="flex-1 rounded-lg py-2"
-                style={{ backgroundColor: mode === 'direct' ? palette.card : 'transparent' }}
-                onPress={() => {
-                  setMode('direct');
-                  setSelectedClassroom(null);
-                }}>
-                <Text className={`text-center text-xs font-semibold ${mode === 'direct' ? 'text-main' : 'text-gray-500'}`}>
-                  Direct
-                </Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                className="flex-1 rounded-lg py-2"
-                style={{ backgroundColor: mode === 'classroom' ? palette.card : 'transparent' }}
-                onPress={() => {
-                  setMode('classroom');
-                }}>
-                <Text className={`text-center text-xs font-semibold ${mode === 'classroom' ? 'text-main' : 'text-gray-500'}`}>
-                  Classroom Groups
-                </Text>
-              </TouchableOpacity>
-            </View>
-          )}
-
-          <View className="flex-row items-center rounded-xl px-4 py-2.5" style={{ backgroundColor: palette.cardSoft }}>
-            <Feather name="search" size={18} color={palette.textMuted} />
-            <TextInput
-              className="font-n-regular ml-2 flex-1 text-sm"
-              style={{ color: palette.text }}
-              placeholder={mode === 'classroom' ? 'Search classrooms...' : 'Search contacts...'}
-              placeholderTextColor={palette.textMuted}
-              keyboardAppearance={isDark ? 'dark' : 'light'}
-              value={searchQuery}
-              onChangeText={setSearchQuery}
-              autoFocus
-            />
-            {searchQuery.length > 0 && (
-              <TouchableOpacity onPress={() => setSearchQuery('')}>
-                <Ionicons name="close-circle" size={18} color={palette.textMuted} />
-              </TouchableOpacity>
-            )}
-          </View>
-        </View>
-
-        {mode === 'classroom' && allowClassroomGroups ? (
-          classroomsLoading ? (
-            <View className="flex-1 items-center justify-center">
-              <ActivityIndicator size="large" color={palette.primary} />
-            </View>
-          ) : classroomGroups.length === 0 ? (
-            <View className="flex-1 items-center justify-center px-8">
-              <View className="mb-4 h-20 w-20 items-center justify-center rounded-full" style={{ backgroundColor: palette.cardSoft }}>
-                <MaterialCommunityIcons name="google-classroom" size={34} color={palette.textMuted} />
-              </View>
-              <Text className="mb-2 text-center font-n-bold text-lg" style={{ color: palette.text }}>
-                No classrooms available
-              </Text>
-              <Text className="font-n-regular text-center text-sm" style={{ color: palette.textMuted }}>
-                Classroom sections will appear here to create parent groups.
-              </Text>
-            </View>
-          ) : (
-            <FlatList
-              data={classroomGroups}
-              keyExtractor={(item) => item.id}
-              renderItem={renderClassroomItem}
-              contentContainerStyle={{ paddingBottom: 20 }}
-              ListHeaderComponent={
-                selectedClassroom ? (
-                  <View
-                    className="mx-5 mb-3 rounded-2xl p-4"
-                    style={{ borderWidth: 1, borderColor: palette.primary, backgroundColor: isDark ? '#0F1D42' : '#EFF6FF' }}>
-                    <Text className="font-n-bold text-sm" style={{ color: palette.text }}>
-                      Selected: {selectedClassroom.title}
-                    </Text>
-                    <Text className="font-n-regular mt-1 text-xs" style={{ color: palette.textMuted }}>
-                      All parents with students in {selectedClassroom.code} will be selected automatically.
-                    </Text>
-                    <TouchableOpacity
-                      className="mt-3 self-start rounded-lg bg-main px-4 py-2"
-                      disabled={creatingSectionId === selectedClassroom.id}
-                      onPress={() =>
-                        handleCreateSectionGroup(selectedClassroom.id, selectedClassroom.title)
-                      }>
-                      <Text className="font-n-bold text-xs uppercase text-white">
-                        {creatingSectionId === selectedClassroom.id
-                          ? 'Creating...'
-                          : 'Create Parents Group'}
-                      </Text>
-                    </TouchableOpacity>
-                  </View>
-                ) : (
-                  <View className="mx-5 mb-2 rounded-xl p-3" style={{ backgroundColor: palette.cardSoft }}>
-                    <Text className="font-n-medium text-xs" style={{ color: palette.textMuted }}>
-                      Select a classroom to auto-select all parents in that class.
-                    </Text>
-                  </View>
-                )
-              }
-            />
-          )
-        ) : contactsLoading ? (
-          <View className="flex-1 items-center justify-center">
-            <ActivityIndicator size="large" color={palette.primary} />
-          </View>
-        ) : sections.length === 0 ? (
-          <View className="flex-1 items-center justify-center px-8">
-            <View className="mb-4 h-20 w-20 items-center justify-center rounded-full" style={{ backgroundColor: palette.cardSoft }}>
-              <Feather name="users" size={36} color={palette.textMuted} />
-            </View>
-            <Text className="mb-2 text-center font-n-bold text-lg" style={{ color: palette.text }}>
-              {searchQuery ? 'No contacts found' : 'No contacts available'}
-            </Text>
-            <Text className="font-n-regular text-center text-sm" style={{ color: palette.textMuted }}>
-              {searchQuery ? 'Try a different search term' : 'Contacts will appear based on your role'}
-            </Text>
-          </View>
-        ) : (
-          <SectionList
-            sections={sections}
-            keyExtractor={(item) => item.id}
-            renderItem={renderContact}
-            renderSectionHeader={renderSectionHeader}
-            contentContainerStyle={{ paddingBottom: 20 }}
-            stickySectionHeadersEnabled
-          />
         )}
-      </SafeAreaView>
-    </>
+      </View>
+
+      {/* ── Mode toggle (only for staff) ── */}
+      {allowClassroomGroups && (
+        <View style={[styles.modeRow, { borderBottomColor: palette.border }]}>
+          {(['direct', 'classroom'] as const).map((m) => (
+            <TouchableOpacity
+              key={m}
+              style={[
+                styles.modePill,
+                mode === m
+                  ? { backgroundColor: '#005EC4' }
+                  : { backgroundColor: 'transparent', borderColor: palette.text + '30', borderWidth: 1.5 },
+              ]}
+              onPress={() => { setMode(m); setSelectedClassroom(null); }}
+              activeOpacity={0.75}>
+              <Text style={[styles.modePillText, { color: mode === m ? 'white' : palette.text }]}>
+                {m === 'direct' ? 'Direct' : 'Classroom Groups'}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+      )}
+
+      {/* ── Selected classroom confirm banner ── */}
+      {mode === 'classroom' && selectedClassroom && (
+        <View style={[styles.selectedBanner, { backgroundColor: '#005EC414', borderBottomColor: palette.border }]}>
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.selectedBannerTitle, { color: palette.text }]}>{selectedClassroom.title}</Text>
+            <Text style={[styles.selectedBannerSub, { color: palette.textMuted }]}>
+              All parents in {selectedClassroom.code} will be added
+            </Text>
+          </View>
+          <TouchableOpacity
+            style={styles.createBtn}
+            disabled={!!creatingSectionId}
+            onPress={() => handleCreateSectionGroup(selectedClassroom.id, selectedClassroom.title)}
+            activeOpacity={0.8}>
+            {creatingSectionId ? (
+              <ActivityIndicator size="small" color="white" />
+            ) : (
+              <Text style={styles.createBtnText}>Create Group</Text>
+            )}
+          </TouchableOpacity>
+        </View>
+      )}
+
+      {/* ── Content ── */}
+      {mode === 'classroom' && allowClassroomGroups ? (
+        classroomsLoading ? (
+          <View style={styles.loader}><ActivityIndicator size="large" color="#005EC4" /></View>
+        ) : (
+          <FlatList
+            data={classroomGroups}
+            keyExtractor={(item) => item.id}
+            renderItem={renderClassroomItem}
+            style={{ flex: 1 }}
+            contentContainerStyle={{ paddingBottom: insets.bottom + 80 }}
+            ListEmptyComponent={
+              <View style={styles.emptyBlock}>
+                <Ionicons name="people-outline" size={44} color={palette.textMuted} />
+                <Text style={[styles.emptyText, { color: palette.textMuted }]}>No classrooms found</Text>
+              </View>
+            }
+          />
+        )
+      ) : contactsLoading ? (
+        <View style={styles.loader}><ActivityIndicator size="large" color="#005EC4" /></View>
+      ) : (
+        <SectionList
+          sections={sections}
+          keyExtractor={(item) => item.id}
+          renderItem={renderContact}
+          renderSectionHeader={renderSectionHeader}
+          style={{ flex: 1 }}
+          contentContainerStyle={{ paddingBottom: insets.bottom + 80 }}
+          stickySectionHeadersEnabled
+          ListEmptyComponent={
+            <View style={styles.emptyBlock}>
+              <Ionicons name="person-outline" size={44} color={palette.textMuted} />
+              <Text style={[styles.emptyText, { color: palette.textMuted }]}>
+                {search ? 'No contacts found' : 'No contacts available'}
+              </Text>
+            </View>
+          }
+        />
+      )}
+    </View>
   );
 }
+
+const styles = StyleSheet.create({
+  root: { flex: 1 },
+
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 20,
+    paddingBottom: 14,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  headerTitle: { fontFamily: 'Cabinet-Bold', fontSize: 18, letterSpacing: -0.3 },
+
+  toRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 20,
+    paddingVertical: 14,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    gap: 10,
+  },
+  toLabel: { fontFamily: 'NunitoBold', fontSize: 15 },
+  toInput: { flex: 1, fontFamily: 'Nunito', fontSize: 15 },
+
+  modeRow: {
+    flexDirection: 'row',
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+    gap: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  modePill: { borderRadius: 999, paddingHorizontal: 16, paddingVertical: 7 },
+  modePillText: { fontFamily: 'NunitoBold', fontSize: 13 },
+
+  selectedBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 20,
+    paddingVertical: 14,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    gap: 14,
+  },
+  selectedBannerTitle: { fontFamily: 'NunitoBold', fontSize: 14 },
+  selectedBannerSub: { fontFamily: 'Nunito', fontSize: 12, marginTop: 2 },
+  createBtn: { backgroundColor: '#005EC4', borderRadius: 10, paddingHorizontal: 14, paddingVertical: 8 },
+  createBtnText: { fontFamily: 'NunitoBold', fontSize: 13, color: 'white' },
+
+  sectionHeader: { paddingHorizontal: 20, paddingTop: 18, paddingBottom: 6 },
+  sectionTitle: { fontFamily: 'NunitoBold', fontSize: 11, letterSpacing: 0.5, textTransform: 'uppercase' },
+
+  contactRow: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 20, paddingVertical: 12, gap: 14 },
+  contactAvatar: { width: 46, height: 46, borderRadius: 23, alignItems: 'center', justifyContent: 'center', overflow: 'hidden', flexShrink: 0 },
+  contactInitial: { fontFamily: 'Cabinet-Bold', fontSize: 18 },
+  contactInfo: { flex: 1 },
+  contactName: { fontFamily: 'NunitoBold', fontSize: 15 },
+  contactRole: { fontFamily: 'Nunito', fontSize: 12, marginTop: 2 },
+
+  classroomRow: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 20, paddingVertical: 14, borderBottomWidth: StyleSheet.hairlineWidth },
+  classroomIcon: { width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
+  classroomTitle: { fontFamily: 'NunitoBold', fontSize: 14 },
+  classroomSub: { fontFamily: 'Nunito', fontSize: 12, marginTop: 2 },
+
+  loader: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  emptyBlock: { alignItems: 'center', paddingTop: 80, gap: 12 },
+  emptyText: { fontFamily: 'NunitoSemiBold', fontSize: 14 },
+});

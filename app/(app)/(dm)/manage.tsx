@@ -34,7 +34,12 @@ import {
   useAttendanceSummary,
   useMarkBulkAttendance,
 } from '@/hooks/useAttendance';
-import { usePermissions, useCreatePermission, useRevokePermission } from '@/hooks/usePermissions';
+import {
+  usePermissions,
+  useCreatePermission,
+  useRevokePermission,
+  usePermission,
+} from '@/hooks/usePermissions';
 import {
   Student,
   AttendanceStatus as ApiAttendanceStatus,
@@ -43,8 +48,7 @@ import {
   StudentWithAttendance,
   EducationLevel,
 } from '@/types/api';
-import { router, useLocalSearchParams } from 'expo-router';
-import { usePermission } from '@/hooks/usePermissions';
+import { useLocalSearchParams } from 'expo-router';
 import { useTheme } from '@/context/ThemeContext';
 
 // Types
@@ -1078,13 +1082,13 @@ export default function Manage() {
       {/* Header */}
       <View className="flex-row items-end justify-between px-6 pb-2 pt-4">
         <View>
+          <Text className="font-header text-2xl" style={{ color: palette.text }}>
+            Manage
+          </Text>
           <Text
             className="mb-1 font-n-bold text-xs uppercase tracking-widest"
             style={{ color: palette.textMuted }}>
             {format(selectedDate, 'EEEE, MMMM d, yyyy')}
-          </Text>
-          <Text className="font-n-black text-2xl" style={{ color: palette.text }}>
-            Manage
           </Text>
         </View>
         <Pressable

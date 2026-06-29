@@ -22,7 +22,7 @@ const explicitProdWebUrl = normalizeUrl(process.env.EXPO_PUBLIC_WEB_URL_PROD);
 
 const FALLBACK = {
   development: {
-    API_URL: 'http://192.168.1.66:4000',
+    API_URL: 'http://192.168.1.66:6674',
     WEB_URL: 'http://192.168.1.66:3000',
     TIMEOUT: 30000,
   },
@@ -66,6 +66,8 @@ export const API_ENDPOINTS = {
   parents: {
     myChildren: '/parents/my-children',
     myFinancials: '/parents/my-financials',
+    myClassroom: '/parents/my-classroom',
+    performance: '/parents/performance',
   },
   permissions: {
     base: '/permissions',
