@@ -45,6 +45,7 @@ const STORAGE_KEYS = {
   TOKEN: 'userToken',
   REFRESH_TOKEN: 'refreshToken',
   USER: 'currentUser',
+  SESSION: 'sessionToken',
 };
 
 /**
@@ -195,9 +196,12 @@ class ApiClient {
    * Handle unauthorized response by clearing auth and redirecting to sign in
    */
   private async handleUnauthorized(): Promise<void> {
-    await SecureStore.deleteItemAsync(STORAGE_KEYS.TOKEN);
-    await SecureStore.deleteItemAsync(STORAGE_KEYS.REFRESH_TOKEN);
-    await SecureStore.deleteItemAsync(STORAGE_KEYS.USER);
+    await Promise.all([
+      SecureStore.deleteItemAsync(STORAGE_KEYS.TOKEN),
+      SecureStore.deleteItemAsync(STORAGE_KEYS.REFRESH_TOKEN),
+      SecureStore.deleteItemAsync(STORAGE_KEYS.USER),
+      SecureStore.deleteItemAsync(STORAGE_KEYS.SESSION),
+    ]);
 
     router.replace('/(auth)/login');
   }

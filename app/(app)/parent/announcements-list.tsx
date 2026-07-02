@@ -7,25 +7,26 @@ import {
   StyleSheet,
   StatusBar,
   ActivityIndicator,
-  TextInput,
+  RefreshControl,
   Linking,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
 import { format } from 'date-fns';
 import { useQuery } from '@tanstack/react-query';
 import { announcementsService, Announcement } from '@/api/services/announcements.service';
 import { useTheme } from '@/context/ThemeContext';
-import { CachedImage as Image } from '@/components/ui/CachedImage';
 
-const FILTERS = ['All', 'Pinned', 'High priority', 'Unread'] as const;
-type Filter = (typeof FILTERS)[number];
+type Filter = 'All' | 'Unread' | 'Pinned';
+const FILTERS: Filter[] = ['All', 'Unread', 'Pinned'];
 
-const PRIORITY_META: Record<string, { color: string; bg: string; darkBg: string }> = {
-  HIGH:   { color: '#EF4444', bg: '#FEF2F2', darkBg: '#450a0a' },
-  MEDIUM: { color: '#F59E0B', bg: '#FFFBEB', darkBg: '#422006' },
-  LOW:    { color: '#10B981', bg: '#ECFDF5', darkBg: '#052e16' },
+const AUDIENCE_META: Record<string, { color: string; label: string }> = {
+  ALL:      { color: '#005EC4', label: 'Everyone' },
+  PARENTS:  { color: '#10B981', label: 'Parents' },
+  STAFF:    { color: '#8B5CF6', label: 'Staff' },
+  TEACHERS: { color: '#F59E0B', label: 'Teachers' },
 };
 
 function formatDate(d?: string | null) {
@@ -33,63 +34,149 @@ function formatDate(d?: string | null) {
   try {
     const date = new Date(d);
     const diffH = Math.floor((Date.now() - date.getTime()) / 3_600_000);
-    if (diffH < 1)  return 'Just now';
+    if (diffH < 1) return 'Just now';
     if (diffH < 24) return `${diffH}h ago`;
     if (diffH < 48) return 'Yesterday';
     return format(date, 'MMM d, yyyy');
   } catch { return ''; }
 }
 
+/* ─── Announcement card ──────────────────────────────────────── */
+function AnnCard({
+  ann,
+  palette,
+  isDark,
+  onPress,
+  onCta,
+}: {
+  ann: Announcement;
+  palette: any;
+  isDark: boolean;
+  onPress: () => void;
+  onCta: () => void;
+}) {
+  const audience = (ann.audience || 'ALL').toUpperCase();
+  const am = AUDIENCE_META[audience] ?? AUDIENCE_META.ALL;
+  const isUnread = !ann.isRead;
+
+  return (
+    <TouchableOpacity
+      activeOpacity={0.88}
+      onPress={onPress}
+      style={[ac.card, { backgroundColor: palette.card, borderColor: palette.border }]}>
+      {/* Left accent bar — blue for unread, muted for read */}
+      <View style={[ac.accentBar, { backgroundColor: isUnread ? am.color : palette.border }]} />
+
+      <View style={ac.body}>
+        {/* Icon + title row */}
+        <View style={ac.titleRow}>
+          <View style={[ac.iconWrap, { backgroundColor: am.color + '18' }]}>
+            <Ionicons name="megaphone-outline" size={16} color={am.color} />
+          </View>
+          <View style={{ flex: 1, gap: 2 }}>
+            <Text style={[ac.title, { color: palette.text }]} numberOfLines={2}>
+              {ann.title}
+            </Text>
+            <View style={ac.metaRow}>
+              <Ionicons name="time-outline" size={11} color={palette.textMuted} />
+              <Text style={[ac.metaTxt, { color: palette.textMuted }]}>
+                {formatDate(ann.publishedAt)}
+              </Text>
+              {!!ann.publisher?.name && (
+                <>
+                  <View style={ac.dot} />
+                  <Text style={[ac.metaTxt, { color: palette.textMuted }]} numberOfLines={1}>
+                    {ann.publisher.name}
+                  </Text>
+                </>
+              )}
+            </View>
+          </View>
+          {isUnread && <View style={ac.unreadDot} />}
+        </View>
+
+        {/* Preview */}
+        <Text style={[ac.preview, { color: palette.textMuted }]} numberOfLines={2}>
+          {ann.content}
+        </Text>
+
+        {/* Footer: audience pill + optional CTA */}
+        <View style={ac.footer}>
+          <View style={[ac.audiencePill, { backgroundColor: isDark ? am.color + '22' : am.color + '14' }]}>
+            <Text style={[ac.audienceTxt, { color: am.color }]}>{am.label}</Text>
+          </View>
+          {ann.isPinned && (
+            <View style={[ac.pinnedPill, { backgroundColor: isDark ? '#42200640' : '#FFF3E0' }]}>
+              <Ionicons name="pin" size={9} color="#F59E0B" />
+              <Text style={ac.pinnedTxt}>Pinned</Text>
+            </View>
+          )}
+          {!!ann.ctaLabel && (
+            <TouchableOpacity
+              style={[ac.ctaBtn, { borderColor: am.color }]}
+              onPress={(e) => { e.stopPropagation?.(); onCta(); }}
+              activeOpacity={0.8}>
+              <Text style={[ac.ctaTxt, { color: am.color }]}>{ann.ctaLabel}</Text>
+              <Ionicons name="arrow-forward" size={11} color={am.color} />
+            </TouchableOpacity>
+          )}
+          <Ionicons name="chevron-forward" size={13} color={palette.textMuted} style={{ marginLeft: 'auto' }} />
+        </View>
+      </View>
+    </TouchableOpacity>
+  );
+}
+
+/* ─── Screen ─────────────────────────────────────────────────── */
 export default function AnnouncementsListScreen() {
   const router = useRouter();
   const { palette, isDark } = useTheme();
   const [activeFilter, setActiveFilter] = useState<Filter>('All');
-  const [search, setSearch] = useState('');
 
-  const { data: announcementsData, isLoading, refetch, isRefetching } = useQuery({
+  const {
+    data: announcementsData,
+    isLoading,
+    refetch,
+    isRefetching,
+  } = useQuery({
     queryKey: ['parent', 'announcements-full'],
-    queryFn: () => announcementsService.getMyAnnouncements({ limit: 50 }).then(r => r.data),
+    queryFn: () => announcementsService.getMyAnnouncements({ limit: 50 }).then((r) => r.data),
     refetchInterval: 30_000,
   });
 
   const all: Announcement[] = useMemo(
-    () => Array.isArray(announcementsData) ? announcementsData : [],
+    () => (Array.isArray(announcementsData) ? announcementsData : []).filter((a) => a.status === 'ACTIVE'),
     [announcementsData],
   );
 
   const filtered = useMemo(() => {
-    let list = all.filter(a => a.status === 'ACTIVE');
+    if (activeFilter === 'Unread') return all.filter((a) => !a.isRead);
+    if (activeFilter === 'Pinned') return all.filter((a) => a.isPinned);
+    return all;
+  }, [all, activeFilter]);
 
-    if (activeFilter === 'Pinned')       list = list.filter(a => a.isPinned);
-    if (activeFilter === 'High priority') list = list.filter(a => a.priority === 'HIGH');
-    if (activeFilter === 'Unread')       list = list.filter(a => !a.isRead);
-
-    if (search.trim()) {
-      const q = search.toLowerCase();
-      list = list.filter(a =>
-        a.title.toLowerCase().includes(q) || a.content.toLowerCase().includes(q),
-      );
-    }
-
-    return list;
-  }, [all, activeFilter, search]);
+  const unreadCount = useMemo(() => all.filter((a) => !a.isRead).length, [all]);
 
   const navigateTo = useCallback((ann: Announcement) => {
     void announcementsService.markAsRead(ann.id).catch(() => {});
     router.push({
       pathname: '/(app)/parent/announcement-detail' as any,
       params: {
-        id: ann.id, title: ann.title, content: ann.content,
-        imageUrl: ann.imageUrl ?? '', imageKey: '',
-        ctaLabel: ann.ctaLabel ?? '', ctaType: ann.ctaType ?? '',
-        ctaUrl: ann.ctaUrl ?? '', publishedAt: ann.publishedAt ?? '',
+        id: ann.id,
+        title: ann.title,
+        content: ann.content,
+        imageUrl: ann.imageUrl ?? '',
+        ctaLabel: ann.ctaLabel ?? '',
+        ctaType: ann.ctaType ?? '',
+        ctaUrl: ann.ctaUrl ?? '',
+        publishedAt: ann.publishedAt ?? '',
       },
     });
   }, [router]);
 
   const handleCta = useCallback(async (ann: Announcement) => {
-    if (ann.ctaType === 'BOOK_SESSION')   { router.push('/(app)/parent/communication' as any); return; }
-    if (ann.ctaType === 'CHAT_TEACHER')   { router.push('/(dm-modal)/contacts' as any); return; }
+    if (ann.ctaType === 'BOOK_SESSION') { router.push('/(app)/parent/communication' as any); return; }
+    if (ann.ctaType === 'CHAT_TEACHER') { router.push('/(dm-modal)/contacts' as any); return; }
     if (ann.ctaType === 'CONSULTATION_DAY' || ann.ctaType === 'ACADEMICS_CONSULTATION') {
       router.push('/(app)/parent/academics/consultation-day' as any); return;
     }
@@ -100,234 +187,297 @@ export default function AnnouncementsListScreen() {
     router.push('/(app)/parent/communication' as any);
   }, [router]);
 
-  const unreadCount = useMemo(() => all.filter(a => !a.isRead && a.status === 'ACTIVE').length, [all]);
-
   return (
-    <SafeAreaView className="flex-1" style={{ backgroundColor: palette.background }}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: palette.background }}>
       <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
 
       {/* Header */}
-      <View style={styles.header}>
-        <TouchableOpacity
-          style={[styles.backBtn, { backgroundColor: palette.cardSoft }]}
-          onPress={() => router.back()}>
+      <View style={[sc.header, { borderBottomColor: palette.border }]}>
+        <TouchableOpacity style={sc.backBtn} onPress={() => router.back()}>
           <Ionicons name="arrow-back" size={18} color={palette.text} />
         </TouchableOpacity>
-        <View style={{ flex: 1, marginLeft: 12 }}>
-          <Text className="font-header text-xl" style={{ color: palette.text }}>Announcements</Text>
-          {unreadCount > 0 && (
-            <Text style={[styles.unreadHint, { color: palette.textMuted }]}>
-              {unreadCount} unread
-            </Text>
-          )}
-        </View>
-        <TouchableOpacity
-          style={[styles.refreshBtn, { backgroundColor: palette.cardSoft }]}
-          onPress={() => void refetch()}>
+        <Text style={[sc.headerTitle, { color: palette.text }]}>Announcements</Text>
+        <TouchableOpacity style={sc.backBtn} onPress={() => void refetch()}>
           {isRefetching ? (
-            <ActivityIndicator size="small" color={palette.primary} />
+            <ActivityIndicator size="small" color="#005EC4" />
           ) : (
             <Ionicons name="refresh-outline" size={18} color={palette.text} />
           )}
         </TouchableOpacity>
       </View>
 
-      {/* Search bar */}
-      <View style={[styles.searchWrap, { backgroundColor: isDark ? '#1F2937' : '#F1F5F9', borderColor: palette.border }]}>
-        <Ionicons name="search-outline" size={16} color={palette.textMuted} />
-        <TextInput
-          style={[styles.searchInput, { color: palette.text }]}
-          placeholder="Search announcements..."
-          placeholderTextColor={palette.textMuted}
-          value={search}
-          onChangeText={setSearch}
-        />
-        {search.length > 0 && (
-          <TouchableOpacity onPress={() => setSearch('')}>
-            <Ionicons name="close-circle" size={16} color={palette.textMuted} />
-          </TouchableOpacity>
-        )}
-      </View>
-
-      {/* Filter pills */}
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.filterRow}>
-        {FILTERS.map(f => (
-          <TouchableOpacity
-            key={f}
-            style={[
-              styles.filterPill,
-              activeFilter === f
-                ? { backgroundColor: '#005EC4', borderColor: '#005EC4' }
-                : { backgroundColor: palette.card, borderColor: palette.border },
-            ]}
-            onPress={() => setActiveFilter(f)}
-            activeOpacity={0.8}>
-            <Text style={[styles.filterText, { color: activeFilter === f ? 'white' : palette.textMuted }]}>
-              {f}
-            </Text>
-          </TouchableOpacity>
-        ))}
-      </ScrollView>
-
-      {/* Content */}
       {isLoading ? (
-        <View style={styles.loadingWrap}>
+        <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
           <ActivityIndicator size="large" color="#005EC4" />
-          <Text style={[styles.loadingText, { color: palette.textMuted }]}>Loading announcements…</Text>
-        </View>
-      ) : filtered.length === 0 ? (
-        <View style={styles.emptyWrap}>
-          <Ionicons name="megaphone-outline" size={40} color={palette.textMuted} />
-          <Text style={[styles.emptyTitle, { color: palette.text }]}>
-            {search ? 'No results found' : 'No announcements'}
-          </Text>
-          <Text style={[styles.emptySubtext, { color: palette.textMuted }]}>
-            {search
-              ? `No announcements match "${search}"`
-              : activeFilter === 'All'
-                ? 'School announcements will appear here.'
-                : `No ${activeFilter.toLowerCase()} announcements right now.`}
-          </Text>
         </View>
       ) : (
         <ScrollView
           showsVerticalScrollIndicator={false}
-          contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 120, gap: 12, paddingTop: 12 }}>
-          <Text style={[styles.resultCount, { color: palette.textMuted }]}>
-            {filtered.length} {filtered.length === 1 ? 'announcement' : 'announcements'}
-          </Text>
-          {filtered.map(ann => {
-            const priority = (ann.priority || 'LOW').toUpperCase();
-            const pm       = PRIORITY_META[priority] ?? PRIORITY_META.LOW;
+          contentContainerStyle={{ paddingBottom: 120 }}
+          refreshControl={
+            <RefreshControl refreshing={isRefetching} onRefresh={() => void refetch()} tintColor="#005EC4" />
+          }>
+          {/* Hero banner */}
+          <LinearGradient
+            colors={isDark ? ['#0f1e3a', '#0B1220'] : ['#EFF6FF', '#F8FAFC']}
+            style={sc.heroBanner}>
+            <View>
+              <Text style={[sc.heroTitle, { color: palette.text }]}>School Announcements</Text>
+              <Text style={[sc.heroSub, { color: palette.textMuted }]}>
+                {new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}
+              </Text>
+            </View>
+            <View style={sc.heroStats}>
+              <View style={sc.heroStat}>
+                <Text style={[sc.heroStatNum, { color: palette.text }]}>{all.length}</Text>
+                <Text style={[sc.heroStatLabel, { color: palette.textMuted }]}>Total</Text>
+              </View>
+              <View style={[sc.heroStatDivider, { backgroundColor: palette.border }]} />
+              <View style={sc.heroStat}>
+                <Text style={[sc.heroStatNum, { color: unreadCount > 0 ? '#005EC4' : palette.text }]}>
+                  {unreadCount}
+                </Text>
+                <Text style={[sc.heroStatLabel, { color: palette.textMuted }]}>Unread</Text>
+              </View>
+            </View>
+          </LinearGradient>
 
-            return (
-              <TouchableOpacity
-                key={ann.id}
-                style={[
-                  styles.annCard,
-                  { backgroundColor: palette.card, borderColor: palette.border },
-                  !ann.isRead && { borderLeftColor: '#005EC4', borderLeftWidth: 3 },
-                ]}
-                activeOpacity={0.88}
-                onPress={() => navigateTo(ann)}>
-                {/* Image if present */}
-                {ann.imageUrl && (
-                  <Image source={{ uri: ann.imageUrl }} style={styles.annImage} resizeMode="cover" />
-                )}
-
-                <View style={styles.annBody}>
-                  {/* Top row: priority + time */}
-                  <View style={styles.annTopRow}>
-                    <View style={styles.annBadges}>
-                      <View style={[styles.priorityBadge, { backgroundColor: isDark ? pm.darkBg : pm.bg }]}>
-                        <Text style={[styles.priorityBadgeText, { color: pm.color }]}>{priority}</Text>
-                      </View>
-                      {ann.isPinned && (
-                        <View style={[styles.pinnedBadge, { backgroundColor: isDark ? '#422006' : '#FFF3E0' }]}>
-                          <Ionicons name="pin" size={9} color="#F59E0B" />
-                          <Text style={styles.pinnedBadgeText}>Pinned</Text>
-                        </View>
-                      )}
-                      {!ann.isRead && (
-                        <View style={styles.unreadDot} />
-                      )}
-                    </View>
-                    <Text style={[styles.annTime, { color: palette.textMuted }]}>
-                      {formatDate(ann.publishedAt)}
-                    </Text>
-                  </View>
-
-                  {/* Title */}
-                  <Text style={[styles.annTitle, { color: palette.text }]} numberOfLines={2}>
-                    {ann.title}
+          {/* Filter chips */}
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={{ paddingHorizontal: 16, gap: 8, paddingVertical: 16 }}>
+            {FILTERS.map((f) => {
+              const isActive = f === activeFilter;
+              return (
+                <TouchableOpacity
+                  key={f}
+                  activeOpacity={0.78}
+                  onPress={() => setActiveFilter(f)}
+                  style={[
+                    sc.chip,
+                    {
+                      backgroundColor: isActive
+                        ? '#005EC4'
+                        : isDark
+                        ? 'rgba(255,255,255,0.07)'
+                        : 'rgba(0,0,0,0.05)',
+                    },
+                  ]}>
+                  <Ionicons
+                    name={f === 'All' ? 'megaphone-outline' : f === 'Unread' ? 'ellipse' : 'pin-outline'}
+                    size={13}
+                    color={isActive ? 'white' : palette.textMuted}
+                  />
+                  <Text style={[sc.chipTxt, { color: isActive ? 'white' : palette.textMuted }]}>
+                    {f}
+                    {f === 'Unread' && unreadCount > 0 ? ` (${unreadCount})` : ''}
                   </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
 
-                  {/* Preview */}
-                  <Text style={[styles.annPreview, { color: palette.textMuted }]} numberOfLines={2}>
-                    {ann.content}
-                  </Text>
-
-                  {/* Publisher + CTA */}
-                  <View style={styles.annFooter}>
-                    {ann.publisher?.name && (
-                      <Text style={[styles.annPublisher, { color: palette.textMuted }]}>
-                        {ann.publisher.name}
-                      </Text>
-                    )}
-                    {ann.ctaLabel && (
-                      <TouchableOpacity
-                        style={[styles.ctaBtn, { borderColor: '#005EC4' }]}
-                        onPress={e => { e.stopPropagation(); void handleCta(ann); }}
-                        activeOpacity={0.8}>
-                        <Text style={styles.ctaBtnText}>{ann.ctaLabel}</Text>
-                        <Ionicons name="arrow-forward" size={11} color="#005EC4" />
-                      </TouchableOpacity>
-                    )}
-                  </View>
-                </View>
-
-                <Ionicons
-                  name="chevron-forward"
-                  size={14}
-                  color={palette.textMuted}
-                  style={styles.annChevron}
+          {/* List */}
+          {filtered.length === 0 ? (
+            <View style={sc.empty}>
+              <View style={[sc.emptyIcon, { backgroundColor: isDark ? '#1F2937' : '#F1F5F9' }]}>
+                <Ionicons name="megaphone-outline" size={28} color={palette.textMuted} />
+              </View>
+              <Text style={[sc.emptyTitle, { color: palette.text }]}>
+                {activeFilter === 'All' ? 'No announcements' : `No ${activeFilter.toLowerCase()} announcements`}
+              </Text>
+              <Text style={[sc.emptySub, { color: palette.textMuted }]}>
+                {activeFilter === 'All'
+                  ? 'School announcements will appear here.'
+                  : `No ${activeFilter.toLowerCase()} announcements right now.`}
+              </Text>
+            </View>
+          ) : (
+            <View style={{ paddingHorizontal: 16, gap: 10 }}>
+              {filtered.map((ann) => (
+                <AnnCard
+                  key={ann.id}
+                  ann={ann}
+                  palette={palette}
+                  isDark={isDark}
+                  onPress={() => navigateTo(ann)}
+                  onCta={() => void handleCta(ann)}
                 />
-              </TouchableOpacity>
-            );
-          })}
+              ))}
+            </View>
+          )}
         </ScrollView>
       )}
     </SafeAreaView>
   );
 }
 
-const styles = StyleSheet.create({
+/* ─── Styles ─────────────────────────────────────────────────── */
+const sc = StyleSheet.create({
   header: {
-    flexDirection: 'row', alignItems: 'center',
-    paddingHorizontal: 16, paddingVertical: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  backBtn:    { width: 38, height: 38, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
-  refreshBtn: { width: 38, height: 38, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
-  unreadHint: { fontSize: 11, fontWeight: '500', marginTop: 1 },
-  searchWrap: {
-    flexDirection: 'row', alignItems: 'center', gap: 8,
-    marginHorizontal: 16, marginBottom: 4, borderRadius: 14,
-    borderWidth: 1, paddingHorizontal: 12, paddingVertical: 10,
+  headerTitle: {
+    fontSize: 24,
+    fontWeight: '700',
+    letterSpacing: -0.3,
+    fontFamily: 'Cabinet-Bold',
   },
-  searchInput: { flex: 1, fontSize: 13, fontWeight: '500', padding: 0 },
-  filterRow:   { paddingHorizontal: 16, paddingVertical: 10, gap: 8 },
-  filterPill:  { borderRadius: 999, borderWidth: 1, paddingHorizontal: 14, paddingVertical: 7 },
-  filterText:  { fontSize: 12, fontWeight: '700' },
-  resultCount: { fontSize: 11, fontWeight: '500', marginBottom: 2 },
-  // Loading / empty
-  loadingWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12 },
-  loadingText: { fontSize: 13, fontWeight: '500' },
-  emptyWrap:   { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10, paddingHorizontal: 32 },
-  emptyTitle:  { fontSize: 16, fontWeight: '800' },
-  emptySubtext:{ fontSize: 13, fontWeight: '400', textAlign: 'center' },
-  // Announcement card
-  annCard: {
-    borderRadius: 18, borderWidth: 1, overflow: 'hidden',
-    flexDirection: 'row', alignItems: 'flex-start',
+  backBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  annImage:   { width: 80, height: '100%', minHeight: 90 },
-  annBody:    { flex: 1, padding: 14 },
-  annTopRow:  { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 },
-  annBadges:  { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  priorityBadge: { borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2 },
-  priorityBadgeText: { fontSize: 9, fontWeight: '800', textTransform: 'uppercase', letterSpacing: 0.4 },
-  pinnedBadge: { flexDirection: 'row', alignItems: 'center', borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2, gap: 3 },
-  pinnedBadgeText: { fontSize: 9, fontWeight: '700', color: '#F59E0B' },
-  unreadDot:  { width: 7, height: 7, borderRadius: 4, backgroundColor: '#005EC4' },
-  annTime:    { fontSize: 10, fontWeight: '500' },
-  annTitle:   { fontSize: 14, fontWeight: '800', lineHeight: 20, marginBottom: 4 },
-  annPreview: { fontSize: 12, fontWeight: '400', lineHeight: 18, marginBottom: 10 },
-  annFooter:  { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  annPublisher: { fontSize: 11, fontWeight: '500' },
-  ctaBtn:     { flexDirection: 'row', alignItems: 'center', gap: 4, borderWidth: 1.5, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5 },
-  ctaBtnText: { fontSize: 11, fontWeight: '700', color: '#005EC4' },
-  annChevron: { alignSelf: 'center', marginRight: 12 },
+  heroBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginHorizontal: 16,
+    marginTop: 16,
+    borderRadius: 20,
+    padding: 20,
+  },
+  heroTitle: {
+    fontSize: 16,
+    fontWeight: '800',
+    letterSpacing: -0.3,
+    fontFamily: 'Cabinet-Bold',
+  },
+  heroSub: { fontSize: 12, marginTop: 3, fontFamily: 'NunitoSans_400Regular' },
+  heroStats: { flexDirection: 'row', alignItems: 'center', gap: 16 },
+  heroStat: { alignItems: 'center' },
+  heroStatNum: { fontSize: 24, fontWeight: '800', fontFamily: 'Cabinet-Bold' },
+  heroStatLabel: { fontSize: 11, marginTop: 1, fontFamily: 'NunitoSans_400Regular' },
+  heroStatDivider: { width: 1, height: 28 },
+  chip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 999,
+  },
+  chipTxt: { fontSize: 13, fontWeight: '700', fontFamily: 'NunitoSans_700Bold' },
+  empty: { alignItems: 'center', paddingTop: 72, gap: 10 },
+  emptyIcon: {
+    width: 60,
+    height: 60,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 4,
+  },
+  emptyTitle: { fontSize: 16, fontWeight: '700', fontFamily: 'NunitoSans_700Bold' },
+  emptySub: {
+    fontSize: 13,
+    textAlign: 'center',
+    maxWidth: 260,
+    lineHeight: 19,
+    fontFamily: 'NunitoSans_400Regular',
+  },
+});
+
+const ac = StyleSheet.create({
+  card: {
+    borderRadius: 16,
+    borderWidth: 1,
+    flexDirection: 'row',
+    overflow: 'hidden',
+    minHeight: 80,
+  },
+  accentBar: { width: 4 },
+  body: { flex: 1, padding: 14, gap: 8 },
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+  },
+  iconWrap: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  title: {
+    fontSize: 14,
+    fontWeight: '700',
+    lineHeight: 20,
+    fontFamily: 'NunitoSans_700Bold',
+  },
+  metaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginTop: 2,
+    flexWrap: 'wrap',
+  },
+  metaTxt: { fontSize: 11, fontFamily: 'NunitoSans_400Regular' },
+  dot: { width: 3, height: 3, borderRadius: 1.5, backgroundColor: '#CBD5E1' },
+  unreadDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#005EC4',
+    marginTop: 4,
+    flexShrink: 0,
+  },
+  preview: {
+    fontSize: 13,
+    lineHeight: 19,
+    fontFamily: 'NunitoSans_400Regular',
+  },
+  footer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flexWrap: 'wrap',
+  },
+  audiencePill: {
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  audienceTxt: {
+    fontSize: 11,
+    fontWeight: '700',
+    fontFamily: 'NunitoSans_700Bold',
+  },
+  pinnedPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  pinnedTxt: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#F59E0B',
+    fontFamily: 'NunitoSans_700Bold',
+  },
+  ctaBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    borderWidth: 1.5,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  ctaTxt: {
+    fontSize: 11,
+    fontWeight: '700',
+    fontFamily: 'NunitoSans_700Bold',
+  },
 });

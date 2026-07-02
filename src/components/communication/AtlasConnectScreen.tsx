@@ -57,12 +57,6 @@ export function AtlasConnectScreen() {
     refetchInterval: 10_000,
   });
 
-  const { data: schoolChannelData } = useQuery({
-    queryKey: ['conversations', 'school-channel'],
-    queryFn: async () => (await chatService.getSchoolChannel()).data,
-    staleTime: 60_000,
-  });
-
   useEffect(() => {
     if (!socket) return;
     const sync = () => {
@@ -87,17 +81,12 @@ export function AtlasConnectScreen() {
       ? conversationsData
       : conversationsData?.data || [];
 
-    const merged = [...list];
-    if (schoolChannelData && !list.some((c) => c.id === schoolChannelData.id)) {
-      merged.unshift({ ...schoolChannelData, type: 'CHANNEL', isReadOnly: true });
-    }
-
-    return merged.sort(
+    return [...list].sort(
       (a, b) =>
         new Date(b.lastMessageAt || b.createdAt).getTime() -
         new Date(a.lastMessageAt || a.createdAt).getTime()
     );
-  }, [conversationsData, schoolChannelData]);
+  }, [conversationsData]);
 
   const getTitle = useCallback(
     (item: Conversation) => {
@@ -137,14 +126,11 @@ export function AtlasConnectScreen() {
   const channels = filtered.filter((c) => c.type === 'CHANNEL');
   const groups = filtered.filter((c) => c.type === 'GROUP');
   const directs = filtered.filter((c) => c.type === 'DIRECT');
-  const stories = [...channels, ...groups];
+  const stories = channels; // groups now get their own rows
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
-    await Promise.all([
-      queryClient.invalidateQueries({ queryKey: ['conversations'] }),
-      queryClient.invalidateQueries({ queryKey: ['conversations', 'school-channel'] }),
-    ]);
+    await queryClient.invalidateQueries({ queryKey: ['conversations'] });
     setRefreshing(false);
   }, [queryClient]);
 
@@ -278,10 +264,72 @@ export function AtlasConnectScreen() {
             </ScrollView>
           )}
 
+          {/* ── Groups ── */}
+          {groups.length > 0 && (
+            <View style={{ marginTop: stories.length > 0 ? 0 : 8 }}>
+              <View style={[styles.dmSectionHeader, { borderTopColor: stories.length > 0 ? palette.border : 'transparent' }]}>
+                <Text style={[styles.dmSectionLabel, { color: palette.textMuted }]}>Groups</Text>
+              </View>
+              {groups.map((item, i) => {
+                const title = getTitle(item);
+                const preview = getPreview(item);
+                const time = shortTime(item.lastMessage?.createdAt || item.lastMessageAt);
+                const hasUnread = item.unreadCount > 0;
+                const isLast = i === groups.length - 1;
+                const accentColor = getAvatarColor(i);
+                return (
+                  <TouchableOpacity
+                    key={item.id}
+                    style={[
+                      styles.dmRow,
+                      !isLast && { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: palette.border },
+                    ]}
+                    onPress={() => openConversation(item)}
+                    activeOpacity={0.6}>
+                    <View style={styles.dmAvatarWrap}>
+                      <View style={[styles.dmAvatar, { backgroundColor: accentColor + '18' }]}>
+                        {item.avatar || schoolLogo ? (
+                          <Image
+                            source={{ uri: item.avatar || schoolLogo }}
+                            style={{ width: '100%', height: '100%', borderRadius: 25 }}
+                          />
+                        ) : (
+                          <Ionicons name="people-outline" size={22} color={accentColor} />
+                        )}
+                      </View>
+                    </View>
+                    <View style={styles.dmText}>
+                      <View style={styles.dmTopRow}>
+                        <Text
+                          style={[styles.dmName, { color: palette.text, fontFamily: hasUnread ? 'NunitoBlack' : 'NunitoBold' }]}
+                          numberOfLines={1}>
+                          {title}
+                        </Text>
+                        <Text style={[styles.dmTime, { color: hasUnread ? '#005EC4' : palette.textMuted }]}>
+                          {time}
+                        </Text>
+                      </View>
+                      <Text
+                        style={[styles.dmPreview, { color: hasUnread ? palette.text : palette.textMuted, fontFamily: hasUnread ? 'NunitoSemiBold' : 'Nunito' }]}
+                        numberOfLines={1}>
+                        {preview}
+                      </Text>
+                    </View>
+                    {hasUnread && (
+                      <View style={styles.unreadBadge}>
+                        <Text style={styles.unreadText}>{item.unreadCount > 99 ? '99+' : item.unreadCount}</Text>
+                      </View>
+                    )}
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          )}
+
           {/* ── Direct Messages ── */}
           {directs.length > 0 && (
-            <View style={{ marginTop: stories.length > 0 ? 8 : 16 }}>
-              {stories.length > 0 && (
+            <View style={{ marginTop: (stories.length > 0 || groups.length > 0) ? 0 : 8 }}>
+              {(stories.length > 0 || groups.length > 0) && (
                 <View style={[styles.dmSectionHeader, { borderTopColor: palette.border }]}>
                   <Text style={[styles.dmSectionLabel, { color: palette.textMuted }]}>
                     Direct Messages

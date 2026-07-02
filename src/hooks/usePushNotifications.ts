@@ -102,6 +102,13 @@ export function usePushNotifications() {
   const pathname = usePathname();
   const params = useGlobalSearchParams();
 
+  // Refs so the stable effect closure always reads the latest navigation state
+  // without needing to re-register listeners on every navigation.
+  const pathnameRef = useRef(pathname);
+  const paramsRef = useRef(params);
+  useEffect(() => { pathnameRef.current = pathname; }, [pathname]);
+  useEffect(() => { paramsRef.current = params; }, [params]);
+
   useEffect(() => {
     if (!session) return;
 
@@ -110,8 +117,8 @@ export function usePushNotifications() {
       const incomingConversationType = String(data.conversationType || '').toUpperCase();
       if (!incomingConversationId) return;
 
-      const isAlreadyOnChat = pathname?.includes('chat');
-      const currentConversationId = String(params.conversationId || '');
+      const isAlreadyOnChat = pathnameRef.current?.includes('chat');
+      const currentConversationId = String(paramsRef.current.conversationId || '');
       if (isAlreadyOnChat && currentConversationId === incomingConversationId) {
         // Already on the same chat, do not stack or reroute.
         return;
@@ -164,15 +171,6 @@ export function usePushNotifications() {
         // Fallback to conversationId-only navigation.
       }
 
-      if (isAlreadyOnChat) {
-        router.replace({
-          pathname: '/(dm-modal)/chat',
-          params: chatParams,
-        } as any);
-        return;
-      }
-
-      // Use replace to avoid stacking repeated chat instances from notification taps.
       router.replace({
         pathname: '/(dm-modal)/chat',
         params: chatParams,
@@ -241,10 +239,12 @@ export function usePushNotifications() {
     return () => {
       if (notificationListener.current) {
         notificationListener.current.remove();
+        notificationListener.current = null;
       }
       if (responseListener.current) {
         responseListener.current.remove();
+        responseListener.current = null;
       }
     };
-  }, [session, pathname, params]); // Re-bind listener if path/params change (important for closure)
+  }, [session]); // Listeners are registered once per session; refs keep closure values fresh
 }

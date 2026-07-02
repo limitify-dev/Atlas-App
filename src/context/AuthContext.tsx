@@ -319,9 +319,9 @@ export function AuthProvider({ children }: PropsWithChildren) {
             setUser(freshUser);
           } catch (error: any) {
             console.error('Failed to refresh user:', error);
-            // If 401, the interceptor will handle token refresh automatically
-            if (error?.response?.status === 401) {
-              // Token refresh failed, sign out
+            // Handle both axios-style errors (error.response.status) and plain ApiError objects (error.status)
+            const status = error?.response?.status ?? error?.status;
+            if (status === 401) {
               console.warn('Token refresh failed, signing out');
               await signOut();
             }

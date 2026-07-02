@@ -42,6 +42,12 @@ export interface ParentFinancialInvoice {
     returnDate: string | null;
     remarks: string | null;
   };
+  activePromise?: {
+    id: string;
+    status: 'ACTIVE' | 'APPROVED';
+    promisedDate: string;
+    note: string | null;
+  } | null;
 }
 
 export interface ParentFinancialsResponse {

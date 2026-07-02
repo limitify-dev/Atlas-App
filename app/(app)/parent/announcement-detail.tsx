@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   View,
   Text,
@@ -8,14 +8,10 @@ import {
   Linking,
   StyleSheet,
   Dimensions,
-  type ImageSourcePropType,
 } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { LinearGradient } from 'expo-linear-gradient';
-import { CachedImage as Image } from '@/components/ui/CachedImage';
-import parentingImage from '../../../assets/parenting.png';
 import { useTheme } from '@/context/ThemeContext';
 
 const { width } = Dimensions.get('window');
@@ -46,192 +42,175 @@ export default function AnnouncementDetail() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { isDark, palette } = useTheme();
-  const [imageLoaded, setImageLoaded] = useState(false);
   const params = useLocalSearchParams<{
     id: string;
     title: string;
     content: string;
     imageUrl: string;
-    imageKey?: string;
     ctaLabel: string;
     ctaType: string;
     ctaUrl: string;
     publishedAt: string;
   }>();
 
-  const imageUri = useMemo(() => {
-    if (!params.imageUrl) return '';
-    const separator = params.imageUrl.includes('?') ? '&' : '?';
-    const version = encodeURIComponent(`${params.id || ''}:${params.publishedAt || ''}`);
-    return `${params.imageUrl}${separator}v=${version}`;
-  }, [params.id, params.imageUrl, params.publishedAt]);
-
-  const localImageSource = useMemo<ImageSourcePropType | null>(() => {
-    if (params.imageKey === 'parenting-default') return parentingImage;
-    return null;
-  }, [params.imageKey]);
-
-  const hasImage = !!(params.imageUrl || localImageSource);
-
-  useEffect(() => {
-    setImageLoaded(false);
-  }, [params.id, imageUri]);
-
   const handleCtaPress = useCallback(async () => {
     if (params.ctaType === 'BOOK_SESSION') {
       router.replace('/(app)/parent/communication' as any);
       return;
     }
-
     if (params.ctaType === 'CHAT_TEACHER') {
       router.push('/(dm-modal)/contacts' as any);
       return;
     }
-
     if (params.ctaType === 'CONSULTATION_DAY' || params.ctaType === 'ACADEMICS_CONSULTATION') {
       router.replace('/(app)/parent/academics/consultation-day' as any);
       return;
     }
-
     if ((params.ctaType === 'OPEN_URL' || params.ctaUrl) && params.ctaUrl) {
       const canOpen = await Linking.canOpenURL(params.ctaUrl);
-      if (canOpen) {
-        await Linking.openURL(params.ctaUrl);
-      }
+      if (canOpen) await Linking.openURL(params.ctaUrl);
       return;
     }
-
     router.replace('/(app)/parent/communication' as any);
   }, [params.ctaType, params.ctaUrl, router]);
 
   const hasCta = !!(params.ctaLabel || params.ctaType);
 
   return (
-    <>
-      <StatusBar
-        barStyle={hasImage ? 'light-content' : isDark ? 'light-content' : 'dark-content'}
-      />
-      <SafeAreaView
-        className="flex-1"
-        style={{ backgroundColor: palette.background }}
-        edges={['bottom']}>
-        <ScrollView className="flex-1" bounces={false}>
-          {hasImage ? (
-            <View style={styles.imageContainer}>
-              {!imageLoaded && (
-                <View
-                  style={[
-                    styles.imageLoadingFallback,
-                    { backgroundColor: isDark ? '#0B1220' : '#E5E7EB' },
-                  ]}
-                />
-              )}
-              <Image
-                key={imageUri || params.imageKey || params.id}
-                source={params.imageUrl ? { uri: imageUri } : localImageSource || undefined}
-                style={styles.heroImage}
-                onLoadEnd={() => setImageLoaded(true)}
-              />
-              <LinearGradient
-                colors={['rgba(0,0,0,0.5)', 'transparent', 'transparent', 'rgba(0,0,0,0.3)']}
-                style={StyleSheet.absoluteFill}
-              />
-              <SafeAreaView edges={['top']} style={styles.headerOverlay}>
-                <TouchableOpacity
-                  className="h-10 w-10 items-center justify-center rounded-full bg-black/40"
-                  onPress={() => router.back()}>
-                  <Ionicons name="arrow-back" size={22} color="white" />
-                </TouchableOpacity>
-              </SafeAreaView>
-              <View style={styles.imageTitleContainer}>
-                <Text className="font-n-black text-2xl leading-tight text-white">
-                  {params.title}
-                </Text>
-                {params.publishedAt && (
-                  <Text className="mt-1 font-n-medium text-xs text-white/70">
-                    {formatDistanceSafe(params.publishedAt)}
-                  </Text>
-                )}
-              </View>
-            </View>
-          ) : (
-            <SafeAreaView edges={['top']}>
-              <View
-                className="px-5 pb-4 pt-2"
-                style={{ borderBottomWidth: 1, borderBottomColor: palette.border }}>
-                <TouchableOpacity className="mb-4" onPress={() => router.back()}>
-                  <Ionicons name="arrow-back" size={24} color={palette.text} />
-                </TouchableOpacity>
-                <Text className="font-n-black text-2xl" style={{ color: palette.text }}>
-                  {params.title}
-                </Text>
-                {params.publishedAt && (
-                  <Text className="mt-1 font-n-medium text-xs" style={{ color: palette.textMuted }}>
-                    {formatDistanceSafe(params.publishedAt)}
-                  </Text>
-                )}
-              </View>
-            </SafeAreaView>
-          )}
+    <View style={[styles.root, { backgroundColor: palette.background }]}>
+      <StatusBar barStyle="dark-content" />
 
-          <View className="px-5 py-6">
-            <Text className="font-n-regular text-[15px] leading-7" style={{ color: palette.text }}>
-              {params.content}
-            </Text>
-          </View>
-        </ScrollView>
+      {/* ── Ribbon header — full bleed, no rounded edges ── */}
+      <View style={[styles.ribbon, { paddingTop: insets.top }]}>
+        {/* Back row */}
+        <View style={styles.ribbonNav}>
+          <TouchableOpacity onPress={() => router.back()} hitSlop={12} style={styles.backBtn}>
+            <Ionicons name="arrow-back" size={22} color="#fff" />
+          </TouchableOpacity>
+          {params.publishedAt ? (
+            <Text style={styles.ribbonTime}>{formatDistanceSafe(params.publishedAt)}</Text>
+          ) : null}
+        </View>
 
-        {hasCta && (
-          <View
-            className="px-5 pt-4"
-            style={{
-              borderTopWidth: 1,
-              borderTopColor: palette.border,
+        {/* Title — left-aligned, generous size */}
+        <Text style={styles.ribbonTitle} numberOfLines={4}>
+          {params.title || 'Announcement'}
+        </Text>
+
+        {/* Megaphone accent strip at bottom of ribbon */}
+        <View style={styles.ribbonAccent}>
+          <Ionicons name="megaphone-outline" size={13} color="rgba(255,255,255,0.6)" />
+          <Text style={styles.ribbonAccentText}>School Announcement</Text>
+        </View>
+      </View>
+
+      {/* ── Body ── */}
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={{ paddingBottom: hasCta ? 80 : insets.bottom + 24 }}
+        showsVerticalScrollIndicator={false}>
+        <Text style={[styles.body, { color: palette.text }]}>{params.content || ''}</Text>
+      </ScrollView>
+
+      {/* ── CTA ── */}
+      {hasCta && (
+        <View
+          style={[
+            styles.ctaBar,
+            {
               backgroundColor: palette.background,
-              paddingBottom: Math.max(insets.bottom, 12),
-            }}>
-            <TouchableOpacity
-              className="items-center rounded-2xl bg-main py-4"
-              activeOpacity={0.85}
-              onPress={handleCtaPress}>
-              <Text className="font-n-bold text-sm uppercase tracking-wide text-white">
-                {params.ctaLabel || ctaTypeLabel(params.ctaType)}
-              </Text>
-            </TouchableOpacity>
-          </View>
-        )}
-      </SafeAreaView>
-    </>
+              borderTopColor: palette.border,
+              paddingBottom: Math.max(insets.bottom, 16),
+            },
+          ]}>
+          <TouchableOpacity style={styles.ctaBtn} activeOpacity={0.85} onPress={handleCtaPress}>
+            <Text style={styles.ctaBtnText}>{params.ctaLabel || ctaTypeLabel(params.ctaType)}</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+    </View>
   );
 }
 
+const RIBBON_COLOR = '#005EC4';
+
 const styles = StyleSheet.create({
-  imageContainer: {
+  root: {
+    flex: 1,
+  },
+  ribbon: {
     width,
-    height: 300,
-    position: 'relative',
+    backgroundColor: RIBBON_COLOR,
+    paddingHorizontal: 20,
+    paddingBottom: 24,
   },
-  heroImage: {
-    width: '100%',
-    height: '100%',
-    resizeMode: 'cover',
+  ribbonNav: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: 12,
+    paddingBottom: 16,
   },
-  imageLoadingFallback: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: '#0B1428',
+  backBtn: {
+    width: 36,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  headerOverlay: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    paddingHorizontal: 16,
+  ribbonTime: {
+    fontFamily: 'NunitoSans_400Regular',
+    fontSize: 12,
+    color: 'rgba(255,255,255,0.6)',
   },
-  imageTitleContainer: {
+  ribbonTitle: {
+    fontFamily: 'NunitoSans_900Black',
+    fontSize: 26,
+    lineHeight: 32,
+    color: '#fff',
+    letterSpacing: -0.3,
+  },
+  ribbonAccent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 14,
+  },
+  ribbonAccentText: {
+    fontFamily: 'NunitoSans_700Bold',
+    fontSize: 11,
+    color: 'rgba(255,255,255,0.55)',
+    letterSpacing: 0.5,
+    textTransform: 'uppercase',
+  },
+  scroll: {
+    flex: 1,
+  },
+  body: {
+    fontFamily: 'NunitoSans_400Regular',
+    fontSize: 15,
+    lineHeight: 26,
+    paddingHorizontal: 20,
+    paddingTop: 24,
+  },
+  ctaBar: {
+    paddingHorizontal: 20,
+    paddingTop: 12,
+    borderTopWidth: StyleSheet.hairlineWidth,
     position: 'absolute',
     bottom: 0,
     left: 0,
     right: 0,
-    padding: 20,
+  },
+  ctaBtn: {
+    backgroundColor: RIBBON_COLOR,
+    paddingVertical: 15,
+    alignItems: 'center',
+  },
+  ctaBtnText: {
+    fontFamily: 'NunitoSans_700Bold',
+    fontSize: 14,
+    color: '#fff',
+    textTransform: 'uppercase',
+    letterSpacing: 1,
   },
 });

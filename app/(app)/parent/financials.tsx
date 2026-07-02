@@ -53,7 +53,7 @@ export default function Financials() {
   const queryClient = useQueryClient();
 
   const summaryCurrency = data?.summary?.currency || 'USD';
-  const [paymentNote, setPaymentNote] = useState<string>("");
+  const [paymentNote, setPaymentNote] = useState<string>('');
 
   const submitProofMutation = useMutation({
     mutationFn: ({ invoiceId, note }: { invoiceId: string; note?: string }) =>
@@ -61,7 +61,7 @@ export default function Financials() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['parent', 'financials'] });
       Alert.alert('Success', 'Payment notification sent. The bursar will review and mark as paid.');
-      setPaymentNote("");
+      setPaymentNote('');
     },
     onError: (err: any) => {
       Alert.alert('Error', err?.message || 'Failed to submit payment notification.');
@@ -80,7 +80,6 @@ export default function Financials() {
     }) => parentService.promiseToPay(invoiceId, promisedDate, note),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['parent', 'financials'] });
-      Alert.alert('Success', 'Payment promise submitted.');
     },
     onError: (err: any) => {
       Alert.alert('Error', err?.message || 'Failed to submit payment promise.');
@@ -231,13 +230,8 @@ export default function Financials() {
                   ]}
                   activeOpacity={0.6}
                   onPress={() => setExpandedInvoiceId((prev) => (prev === inv.id ? null : inv.id))}>
-                  {/* Icon — reflects invoice type */}
-                  <View style={[styles.invoiceIcon, { backgroundColor: typeMeta.color + '18' }]}>
-                    <Ionicons name={typeMeta.icon} size={20} color={typeMeta.color} />
-                  </View>
-
                   {/* Info */}
-                  <View style={{ flex: 1, marginLeft: 14 }}>
+                  <View style={{ flex: 1 }}>
                     <View style={styles.invoiceNameRow}>
                       <Text style={[styles.invoiceName, { color: palette.text }]} numberOfLines={1}>
                         {inv.student?.fullName || 'Student'}
@@ -272,18 +266,22 @@ export default function Financials() {
                               ? '#3B82F6'
                               : inv.status === 'OVERDUE'
                                 ? '#EF4444'
-                                : '#F59E0B',
+                                : inv.activePromise
+                                  ? '#8B5CF6'
+                                  : '#F59E0B',
                         },
                       ]}>
                       {isPaid
                         ? 'Paid'
                         : inv.status === 'PENDING_VERIFICATION'
-                          ? 'Pending'
+                          ? 'Under Review'
                           : inv.status === 'OVERDUE'
                             ? 'Overdue'
                             : inv.status === 'PARTIALLY_PAID'
                               ? 'Partial'
-                              : 'Unpaid'}
+                              : inv.activePromise
+                                ? 'Extension Pending'
+                                : 'Unpaid'}
                     </Text>
                   </View>
 
@@ -369,17 +367,59 @@ export default function Financials() {
                       />
                     )}
                     {inv.gracePeriodApproved && (
+                      <View
+                        style={[
+                          styles.graceBanner,
+                          {
+                            backgroundColor: isDark ? '#0f2e1f' : '#F0FDF4',
+                            borderColor: isDark ? '#166534' : '#BBF7D0',
+                          },
+                        ]}>
+                        <Ionicons name="checkmark-circle" size={16} color="#10B981" />
+                        <View style={{ flex: 1 }}>
+                          <Text style={[styles.graceBannerTitle, { color: '#10B981' }]}>
+                            Grace Period Granted
+                          </Text>
+                          <Text
+                            style={[
+                              styles.graceBannerSub,
+                              { color: isDark ? '#4ade80' : '#166534' },
+                            ]}>
+                            New due date: {format(new Date(inv.gracePeriodApproved), 'MMM d, yyyy')}
+                          </Text>
+                        </View>
+                      </View>
+                    )}
+                    {inv.activePromise && (
                       <DetailLine
-                        label="New Due Date"
-                        value={format(new Date(inv.gracePeriodApproved), 'MMM d, yyyy')}
+                        label="Extension Requested"
+                        value={format(new Date(inv.activePromise.promisedDate), 'MMM d, yyyy')}
                         palette={palette}
                       />
                     )}
 
-{/* Payment actions - only for unpaid invoices (not pending verification) */}
+                    {/* Extension pending banner */}
+                    {inv.activePromise && (
+                      <View
+                        style={[
+                          styles.extensionBanner,
+                          {
+                            backgroundColor: isDark ? '#2e1f5e' : '#F5F3FF',
+                            borderColor: isDark ? '#4c2f8a' : '#DDD6FE',
+                          },
+                        ]}>
+                        <Ionicons name="time-outline" size={14} color="#8B5CF6" />
+                        <Text style={[styles.extensionBannerText, { color: '#8B5CF6' }]}>
+                          Extension requested until{' '}
+                          {format(new Date(inv.activePromise.promisedDate), 'MMM d, yyyy')}
+                        </Text>
+                      </View>
+                    )}
+
+                    {/* Payment actions - only for unpaid invoices */}
                     {inv.status === 'UNPAID' && (
                       <View style={[styles.paymentActions, { marginTop: 16, gap: 8 }]}>
-                        {/* Note input for Mark as Paid */}
+                        {/* Note input for Mark as Paid
                         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                           <TextInput
                             style={[styles.noteInput, { borderColor: palette.border, color: palette.text }]}
@@ -388,13 +428,15 @@ export default function Financials() {
                             value={paymentNote}
                             onChangeText={setPaymentNote}
                           />
-                        </View>
+                        </View> */}
                         <TouchableOpacity
                           style={[styles.paymentBtn, { backgroundColor: '#10B981' }]}
                           onPress={() => {
                             Alert.alert(
                               'Mark as Paid?',
-                              paymentNote ? `Note: ${paymentNote}` : 'This will notify the bursar that you have made the payment.',
+                              paymentNote
+                                ? `Note: ${paymentNote}`
+                                : 'This will notify the bursar that you have made the payment.',
                               [
                                 { text: 'Cancel', style: 'cancel' },
                                 {
@@ -415,7 +457,7 @@ export default function Financials() {
                           </Text>
                         </TouchableOpacity>
 
-<TouchableOpacity
+                        <TouchableOpacity
                           style={[styles.paymentBtn, { backgroundColor: '#F59E0B' }]}
                           onPress={() => {
                             setSelectedInvoiceForGrace(inv.id);
@@ -476,8 +518,7 @@ export default function Financials() {
               <View style={styles.datePickerActions}>
                 <TouchableOpacity
                   style={[styles.datePickerBtn, { backgroundColor: palette.border }]}
-                  onPress={() => setShowDatePicker(false)}
-                >
+                  onPress={() => setShowDatePicker(false)}>
                   <Text style={[styles.datePickerBtnText, { color: palette.text }]}>Cancel</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
@@ -493,8 +534,7 @@ export default function Financials() {
                     }
                     setShowDatePicker(false);
                     setSelectedInvoiceForGrace(null);
-                  }}
-                >
+                  }}>
                   <Text style={[styles.datePickerBtnText, { color: 'white' }]}>Request</Text>
                 </TouchableOpacity>
               </View>
@@ -709,6 +749,31 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   filterChipTxt: { fontFamily: 'NunitoBold', fontSize: 12 },
+
+  // Extension banner
+  extensionBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    padding: 10,
+    borderRadius: 8,
+    borderWidth: 1,
+    marginTop: 12,
+  },
+  extensionBannerText: { fontFamily: 'NunitoSemiBold', fontSize: 12, flex: 1 },
+
+  // Grace period banner
+  graceBanner: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    padding: 10,
+    borderRadius: 8,
+    borderWidth: 1,
+    marginTop: 12,
+  },
+  graceBannerTitle: { fontFamily: 'NunitoBold', fontSize: 12 },
+  graceBannerSub: { fontFamily: 'Nunito', fontSize: 12, marginTop: 1 },
 
   // Invoice type label
   invoiceNameRow: { flexDirection: 'row', alignItems: 'center', gap: 7, flexWrap: 'wrap' },

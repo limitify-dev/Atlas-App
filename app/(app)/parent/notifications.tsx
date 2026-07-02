@@ -91,10 +91,7 @@ export default function ParentNotifications() {
   });
 
   const notifications: NotificationItem[] = useMemo(
-    () =>
-      (data?.notifications || []).filter(
-        (item) => isAnnouncementNotification(item) || isLibraryInvoiceNotification(item),
-      ),
+    () => data?.notifications || [],
     [data?.notifications],
   );
 
@@ -129,28 +126,42 @@ export default function ParentNotifications() {
       await queryClient.invalidateQueries({ queryKey: ['parent', 'notifications'] });
     }
 
-    if (isLibraryInvoiceNotification(item)) {
+    const type = String(item.type || '').toUpperCase();
+
+    if (type === 'LIBRARY_MISSING_INVOICE' || isLibraryInvoiceNotification(item)) {
       router.push('/(app)/parent/financials' as any);
       return;
     }
 
-    const announcementId = String(item.data?.announcementId || '');
-    if (announcementId) {
-      void announcementsService.markAsRead(announcementId).catch(() => {});
+    if (type.includes('FINANCE') || type.includes('PAYMENT')) {
+      router.push('/(app)/parent/financials' as any);
+      return;
     }
-    router.push({
-      pathname: '/(app)/parent/announcement-detail' as any,
-      params: {
-        id: announcementId,
-        title: String(item.data?.title || item.title || 'Announcement'),
-        content: String(item.data?.content || item.message || ''),
-        imageUrl: String(item.data?.imageUrl || ''),
-        ctaLabel: String(item.data?.ctaLabel || ''),
-        ctaType: String(item.data?.ctaType || ''),
-        ctaUrl: String(item.data?.ctaUrl || ''),
-        publishedAt: String(item.data?.publishedAt || item.createdAt || ''),
-      },
-    });
+
+    if (type.includes('ATTEND') || type.includes('CONDUCT') || type.includes('DISCIPLINE')) {
+      router.push('/(app)/parent/academics' as any);
+      return;
+    }
+
+    if (isAnnouncementNotification(item)) {
+      const announcementId = String(item.data?.announcementId || '');
+      if (announcementId) {
+        void announcementsService.markAsRead(announcementId).catch(() => {});
+      }
+      router.push({
+        pathname: '/(app)/parent/announcement-detail' as any,
+        params: {
+          id: announcementId,
+          title: String(item.data?.title || item.title || 'Announcement'),
+          content: String(item.data?.content || item.message || ''),
+          imageUrl: String(item.data?.imageUrl || ''),
+          ctaLabel: String(item.data?.ctaLabel || ''),
+          ctaType: String(item.data?.ctaType || ''),
+          ctaUrl: String(item.data?.ctaUrl || ''),
+          publishedAt: String(item.data?.publishedAt || item.createdAt || ''),
+        },
+      });
+    }
   };
 
   const markAll = async () => {
