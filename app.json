@@ -21,7 +21,6 @@
       ],
       "expo-secure-store",
       "expo-router",
-      "expo-notifications",
       "@react-native-community/datetimepicker"
     ],
     "orientation": "portrait",
@@ -47,10 +46,7 @@
           "backgroundColor": "#000000"
         }
       },
-      "bundleIdentifier": "com.limitify.Atlas",
-      "entitlements": {
-        "aps-environment": "development"
-      }
+      "bundleIdentifier": "com.limitify.Atlas"
     },
     "android": {
       "adaptiveIcon": {

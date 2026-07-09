@@ -12,7 +12,8 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BlurView } from 'expo-blur';
 import { Ionicons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
+import * as SecureStore from 'expo-secure-store';
 import { format } from 'date-fns';
 import { useParentChildren } from '@/hooks/useParentChildren';
 import { useQuery, useQueries } from '@tanstack/react-query';
@@ -42,38 +43,7 @@ const ATT: Record<AttKey, { color: string; bg: string; darkBg: string; label: st
   NONE: { color: '#94A3B8', bg: '#F8FAFC', darkBg: '#1e293b', label: '—' },
 };
 
-const UPCOMING_EVENTS = [
-  {
-    image: 'https://images.unsplash.com/photo-1571019613454-1cb2f99b2d8b?w=800&q=80',
-    title: 'Sports Day',
-    time: '8:00 AM',
-    location: 'School Grounds',
-    date: 'JUN 8',
-    year: '2026',
-    isPast: false,
-    description: 'Annual inter-house athletics. Parents welcome — bring sun hats!',
-  },
-  {
-    image: 'https://images.unsplash.com/photo-1523580494863-6f3031224c94?w=800&q=80',
-    title: 'Parent-Teacher Day',
-    time: '2:00 PM',
-    location: 'Block A — Classrooms',
-    date: 'JUN 10',
-    year: '2026',
-    isPast: false,
-    description: "Book your 20-min slot to meet your child's class teacher.",
-  },
-  {
-    image: 'https://images.unsplash.com/photo-1513364776144-60967b0f800f?w=800&q=80',
-    title: 'Art & Culture Night',
-    time: '4:00 PM',
-    location: 'Main Hall',
-    date: 'JUN 11',
-    year: '2026',
-    isPast: false,
-    description: 'Students showcase paintings, sculptures and live performances.',
-  },
-];
+
 
 function rateColor(r: number | null) {
   if (r == null) return '#94A3B8';
@@ -100,6 +70,31 @@ function eventWhen(dateStr?: string | null): string {
 
 
 const TOPBAR_INNER_HEIGHT = 52;
+
+const DISMISSED_ATTENTION_KEY = 'dismissedAttentionItems';
+
+/** Load the ids dismissed today; entries from previous days are discarded. */
+async function loadDismissedToday(): Promise<string[]> {
+  try {
+    const raw = await SecureStore.getItemAsync(DISMISSED_ATTENTION_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as { date: string; ids: string[] };
+    return parsed.date === format(new Date(), 'yyyy-MM-dd') ? (parsed.ids ?? []) : [];
+  } catch {
+    return [];
+  }
+}
+
+async function persistDismissed(ids: string[]) {
+  try {
+    await SecureStore.setItemAsync(
+      DISMISSED_ATTENTION_KEY,
+      JSON.stringify({ date: format(new Date(), 'yyyy-MM-dd'), ids }),
+    );
+  } catch {
+    // best effort — worst case the item reappears
+  }
+}
 
 export default function ParentHome() {
   const router = useRouter();
@@ -141,17 +136,38 @@ export default function ParentHome() {
   const firstName = useMemo(() => (session?.user?.name ?? '').split(' ')[0] || 'there', [session]);
   const userAvatar = session?.user?.avatar ?? null;
   const [showOutstandingAlert, setShowOutstandingAlert] = useState(false);
+  const [dismissedAttentionIds, setDismissedAttentionIds] = useState<string[]>([]);
+
+  useEffect(() => {
+    loadDismissedToday().then(setDismissedAttentionIds);
+  }, []);
+
+  const dismissAttentionItem = useCallback((id: string) => {
+    setDismissedAttentionIds((prev) => {
+      if (prev.includes(id)) return prev;
+      const next = [...prev, id];
+      void persistDismissed(next);
+      return next;
+    });
+  }, []);
 
   const { data: notificationsData } = useQuery({
     queryKey: ['parent', 'notifications'],
     queryFn: () => notificationsService.getMyNotifications({ limit: 5 }).then((r) => r.data),
     refetchInterval: 15_000,
   });
-  const { data: financialsData } = useQuery({
+  const { data: financialsData, refetch: refetchFinancials } = useQuery({
     queryKey: ['parent', 'financials-strip'],
     queryFn: () => parentService.getMyFinancials({ status: 'UNPAID' }),
     staleTime: 60_000,
   });
+
+  // Keep the attention banner in sync with invoice changes made elsewhere
+  useFocusEffect(
+    useCallback(() => {
+      void refetchFinancials();
+    }, [refetchFinancials])
+  );
 
   const { data: upcomingEventsData } = useQuery({
     queryKey: ['parent', 'upcoming-events'],
@@ -195,7 +211,7 @@ export default function ParentHome() {
   }, [activeAnns, annFade]);
 
   useEffect(() => {
-    if (financialsData?.summary?.outstanding > 0) {
+    if (financialsData?.summary?.outstanding! > 0) {
       setShowOutstandingAlert(true);
     }
   }, [financialsData?.summary?.outstanding]);
@@ -214,7 +230,7 @@ export default function ParentHome() {
         ]);
         const record =
           rec.status === 'fulfilled'
-            ? (rec.value.data.find((r) => r.studentId === child.id) ?? rec.value.data[0] ?? null)
+            ? (rec.value.data.find((r) => r.studentId === child.id) ?? null)
             : null;
         return {
           attendanceRate: ana.status === 'fulfilled' ? (ana.value?.attendanceRate ?? null) : null,
@@ -250,18 +266,9 @@ export default function ParentHome() {
 
   const unreadCount = useMemo(
     () =>
-      (notificationsData?.notifications ?? []).filter((n) => {
-        const t = String(n.type ?? '').toUpperCase();
-        const dt = String((n.data as Record<string, unknown> | null)?.type ?? '').toLowerCase();
-        return (
-          (t === 'ANNOUNCEMENT' ||
-            dt === 'announcement' ||
-            t === 'LIBRARY_MISSING_INVOICE' ||
-            dt === 'library_missing_invoice') &&
-          !n.isRead
-        );
-      }).length,
-    [notificationsData?.notifications]
+      notificationsData?.unreadCount ??
+      (notificationsData?.notifications ?? []).filter((n) => !n.isRead).length,
+    [notificationsData?.unreadCount, notificationsData?.notifications]
   );
 
   const outstanding = financialsData?.summary?.outstanding ?? 0;
@@ -301,8 +308,8 @@ export default function ParentHome() {
       });
     }
 
-    return items;
-  }, [children, childQueries, outstanding, summaryCurrency]);
+    return items.filter((i) => !dismissedAttentionIds.includes(i.id));
+  }, [children, childQueries, outstanding, summaryCurrency, dismissedAttentionIds]);
 
   const timelineItems = useMemo(() => {
     const all: {
@@ -443,9 +450,10 @@ export default function ParentHome() {
                     onPress={() => {
                       if (item.id.startsWith('absent-') || item.id.startsWith('late-')) {
                         const childId = item.id.replace(/^(absent|late)-/, '');
+                        dismissAttentionItem(item.id);
                         router.push({
                           pathname: '/(app)/parent/academics/student',
-                          params: { studentId: childId },
+                          params: { studentId: childId, tab: 'attendance' },
                         } as any);
                       } else {
                         router.push(item.route as any);
@@ -644,7 +652,7 @@ export default function ParentHome() {
           </View>
           {upcomingEvents.length > 0 ? (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 20, gap: 12 }}>
-              {upcomingEvents.map((ev) => {
+              {upcomingEvents.map((ev:any) => {
                 const CAT_COLORS: Record<string, string> = { Academic: '#3B82F6', Sports: '#10B981', Cultural: '#8B5CF6', Admin: '#F59E0B' };
                 const color = CAT_COLORS[ev.category] ?? '#64748B';
                 return (

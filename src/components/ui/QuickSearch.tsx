@@ -3,7 +3,6 @@ import {
   View,
   Text,
   TextInput,
-  Image,
   TouchableOpacity,
   Alert,
   ActivityIndicator,
@@ -12,6 +11,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import Svg, { Path } from 'react-native-svg';
+import { CachedImage as Image } from '@/components/ui/CachedImage';
 import { Student } from '@/types/api';
 import { useAuth } from '@/context/AuthContext';
 // Assuming QRCodeScanner is in your components folder

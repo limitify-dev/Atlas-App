@@ -6,7 +6,6 @@ import {
   FlatList,
   Pressable,
   StatusBar,
-  Image,
   TextInput,
   StyleSheet,
   ActivityIndicator,
@@ -14,6 +13,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { router, Stack } from 'expo-router';
+import { CachedImage as Image } from '@/components/ui/CachedImage';
 import { useStudentsInfinite } from '@/hooks/useStudents';
 import { Student } from '@/types/api';
 import { useTheme } from '@/context/ThemeContext';

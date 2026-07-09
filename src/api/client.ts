@@ -227,10 +227,29 @@ class ApiClient {
           ? data.message
           : data.message?.message || 'An error occurred';
 
+      const code = data?.code || data?.message?.code;
+
+      // Subscription enforcement: route blocked tenants to the ended screen.
+      if (code === 'SUBSCRIPTION_ENDED') {
+        try {
+          router.replace({
+            pathname: '/(app)/subscription-ended' as never,
+            params: {
+              reason: data?.reason ?? null,
+              message: resolvedMessage,
+              supportEmail: data?.support?.email ?? null,
+              supportPhone: data?.support?.phone ?? null,
+            } as never,
+          });
+        } catch {
+          /* navigation is best-effort */
+        }
+      }
+
       throw {
         message: resolvedMessage,
         status: response.status,
-        code: data.code || data.message?.code,
+        code,
         errors: data.errors,
       } as ApiError;
     }

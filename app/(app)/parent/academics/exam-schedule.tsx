@@ -1,100 +1,174 @@
 import React, { useMemo, useState } from 'react';
-import { View, Text, ScrollView, StatusBar, TouchableOpacity, StyleSheet } from 'react-native';
+import {
+  View,
+  Text,
+  ScrollView,
+  StatusBar,
+  TouchableOpacity,
+  StyleSheet,
+  ActivityIndicator,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
 import { format, parseISO } from 'date-fns';
+import { useQuery } from '@tanstack/react-query';
 import { useTheme } from '@/context/ThemeContext';
+import { useParentChildren } from '@/hooks/useParentChildren';
+import { academicsService } from '@/api/services/academics.service';
 
-const SCHEDULE_ITEMS = [
-  { id: '1', type: 'Exam', subject: 'Mathematics', title: 'End of Term Exam', date: '2026-06-12' },
-  {
-    id: '2',
-    type: 'Assignment',
-    subject: 'English Literature',
-    title: 'Essay: Shakespearean Tragedy',
-    date: '2026-06-14',
-  },
-  {
-    id: '3',
-    type: 'Quiz',
-    subject: 'Biology',
-    title: 'Chapter 8 Quiz — Cell Division',
-    date: '2026-06-16',
-  },
-  {
-    id: '4',
-    type: 'Exam',
-    subject: 'Chemistry',
-    title: 'Organic Chemistry Paper',
-    date: '2026-06-18',
-  },
-  {
-    id: '5',
-    type: 'Assignment',
-    subject: 'History',
-    title: 'Research Paper: World War II',
-    date: '2026-06-20',
-  },
-  {
-    id: '6',
-    type: 'Exam',
-    subject: 'Physics',
-    title: 'Mechanics & Waves Assessment',
-    date: '2026-06-23',
-  },
-  { id: '7', type: 'Quiz', subject: 'ICT', title: 'Database Design Quiz', date: '2026-06-25' },
-  {
-    id: '8',
-    type: 'Assignment',
-    subject: 'Art & Design',
-    title: 'Portfolio Submission',
-    date: '2026-06-28',
-  },
-  {
-    id: '9',
-    type: 'Exam',
-    subject: 'English Language',
-    title: 'Reading Comprehension Final',
-    date: '2026-07-02',
-  },
-  {
-    id: '10',
-    type: 'Exam',
-    subject: 'Mathematics',
-    title: 'Algebra & Statistics Exam',
-    date: '2026-07-05',
-  },
-];
+type ItemType = 'Summative' | 'Formative' | 'Homework';
 
-const TYPE_COLOR: Record<string, string> = {
-  Exam: '#EF4444',
-  Assignment: '#3B82F6',
-  Quiz: '#F59E0B',
+const TYPE_META: Record<ItemType, { color: string; icon: string }> = {
+  Summative: { color: '#EF4444', icon: 'document-text-outline' },
+  Formative: { color: '#F59E0B', icon: 'clipboard-outline' },
+  Homework: { color: '#3B82F6', icon: 'book-outline' },
 };
 
-function daysUntil(dateStr: string): number {
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const d = parseISO(dateStr);
-  d.setHours(0, 0, 0, 0);
-  return Math.round((d.getTime() - today.getTime()) / 86_400_000);
+const FILTERS: Array<'All' | ItemType> = ['All', 'Summative', 'Formative', 'Homework'];
+
+// Exams are always Summative. Assignments carry their own AssignmentType;
+// HOMEWORK maps to Homework, everything else (CLASSWORK/QUIZ/TEST/PROJECT)
+// is a Formative (continuous) assessment, and an assignment explicitly
+// typed EXAM is treated as Summative.
+function classifyAssignment(assignmentType: string | undefined): ItemType {
+  const t = (assignmentType || 'HOMEWORK').toUpperCase();
+  if (t === 'EXAM') return 'Summative';
+  if (t === 'HOMEWORK') return 'Homework';
+  return 'Formative';
 }
 
+type ScheduleItem = {
+  id: string;
+  type: ItemType;
+  subject: string;
+  title: string;
+  date: string;
+};
+
+/* ─── Date helpers ───────────────────────────────────────────── */
+function formatDisplayDate(iso: string): string {
+  const date = parseISO(iso);
+  const now = new Date();
+  if (date.toDateString() === now.toDateString()) return 'Today';
+  const tomorrow = new Date(now);
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  if (date.toDateString() === tomorrow.toDateString()) return 'Tomorrow';
+  return format(date, 'EEE, MMM d');
+}
+function isToday(iso: string) {
+  return parseISO(iso).toDateString() === new Date().toDateString();
+}
+function isTomorrow(iso: string) {
+  const tomorrow = new Date();
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  return parseISO(iso).toDateString() === tomorrow.toDateString();
+}
+function groupByDate(items: ScheduleItem[]) {
+  const map = new Map<string, ScheduleItem[]>();
+  for (const item of items) {
+    const key = item.date.slice(0, 10);
+    if (!map.has(key)) map.set(key, []);
+    map.get(key)!.push(item);
+  }
+  return Array.from(map.entries()).map(([dateKey, groupItems]) => ({
+    dateKey,
+    dateLabel: formatDisplayDate(groupItems[0].date),
+    isToday: isToday(groupItems[0].date),
+    isTomorrow: isTomorrow(groupItems[0].date),
+    items: groupItems,
+  }));
+}
+
+/* ─── Item card ──────────────────────────────────────────────── */
+function ScheduleCard({ item, palette }: { item: ScheduleItem; palette: any }) {
+  const meta = TYPE_META[item.type];
+  return (
+    <View style={[ic.card, { backgroundColor: palette.card, borderColor: palette.border }]}>
+      <View style={[ic.accentBar, { backgroundColor: meta.color }]} />
+      <View style={ic.body}>
+        <View style={[ic.iconWrap, { backgroundColor: meta.color + '18' }]}>
+          <Ionicons name={meta.icon as any} size={16} color={meta.color} />
+        </View>
+        <View style={{ flex: 1 }}>
+          <View style={[ic.typePill, { backgroundColor: meta.color + '18', alignSelf: 'flex-start' }]}>
+            <Text style={[ic.typeTxt, { color: meta.color }]}>{item.type}</Text>
+          </View>
+          <Text style={[ic.title, { color: palette.text }]} numberOfLines={2}>
+            {item.title}
+          </Text>
+          <Text style={[ic.subject, { color: palette.textMuted }]}>{item.subject}</Text>
+        </View>
+      </View>
+    </View>
+  );
+}
+
+/* ─── Screen ─────────────────────────────────────────────────── */
 export default function ScheduleScreen() {
   const { palette, isDark } = useTheme();
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const [filter, setFilter] = useState<'All' | 'Exam' | 'Assignment' | 'Quiz'>('All');
-  const filters = ['All', 'Exam', 'Assignment', 'Quiz'] as const;
+  const { studentId } = useLocalSearchParams<{ studentId?: string }>();
+  const { data: children = [] } = useParentChildren();
+  const child = children.find((c) => c.id === studentId) ?? children[0] ?? null;
+  const [filter, setFilter] = useState<'All' | ItemType>('All');
 
-  const displayed = useMemo(
-    () =>
-      SCHEDULE_ITEMS.filter((i) => filter === 'All' || i.type === filter).sort(
-        (a, b) => parseISO(a.date).getTime() - parseISO(b.date).getTime()
-      ),
-    [filter]
-  );
+  const { data: examData, isLoading: examsLoading } = useQuery({
+    queryKey: ['parent', 'academics', 'exam-schedule', child?.id],
+    queryFn: () => academicsService.getExamSchedule({ studentId: child!.id, limit: 50 }),
+    enabled: !!child?.id,
+    staleTime: 300_000,
+  });
+  const { data: assignmentData, isLoading: assignmentsLoading } = useQuery({
+    queryKey: ['parent', 'academics', 'schedule-assignments', child?.id],
+    queryFn: () => academicsService.getAssignments({ studentId: child!.id, limit: 50 }),
+    enabled: !!child?.id,
+    staleTime: 300_000,
+  });
+  const isLoading = examsLoading || assignmentsLoading;
+
+  const allItems: ScheduleItem[] = useMemo(() => {
+    const subjectName = (subject: unknown) =>
+      String(
+        (typeof subject === 'object' && subject !== null
+          ? (subject as { name?: string }).name
+          : subject) ?? 'General',
+      );
+
+    const exams = (examData ?? []).map((item): ScheduleItem => {
+      const title = String(item.title ?? item.name ?? 'Exam');
+      return {
+        id: `exam-${item.id ?? item.examDate ?? item.date ?? 'item'}`,
+        type: 'Summative',
+        subject: subjectName(item.subject),
+        title,
+        date: String(item.examDate ?? item.date ?? ''),
+      };
+    });
+    const assignments = (assignmentData ?? []).map((item): ScheduleItem => {
+      const title = String(item.title ?? item.name ?? 'Assignment');
+      return {
+        id: `asgn-${item.id ?? item.dueDate ?? item.date ?? 'item'}`,
+        type: classifyAssignment((item as { type?: string }).type),
+        subject: subjectName(item.subject),
+        title,
+        date: String(item.dueDate ?? item.date ?? ''),
+      };
+    });
+
+    return [...exams, ...assignments]
+      .filter((i) => !!i.date)
+      .sort((a, b) => parseISO(a.date).getTime() - parseISO(b.date).getTime());
+  }, [examData, assignmentData]);
+
+  const filtered = filter === 'All' ? allItems : allItems.filter((i) => i.type === filter);
+  const groups = groupByDate(filtered);
+  const todayCount = allItems.filter((i) => isToday(i.date)).length;
+  const upcomingCount = allItems.filter(
+    (i) => !isToday(i.date) && parseISO(i.date).getTime() >= Date.now(),
+  ).length;
 
   return (
     <View style={[styles.root, { backgroundColor: palette.background }]}>
@@ -106,100 +180,151 @@ export default function ScheduleScreen() {
 
       <View
         style={[styles.header, { paddingTop: insets.top + 10, borderBottomColor: palette.border }]}>
-        <TouchableOpacity onPress={() => router.back()} hitSlop={10}>
+        <TouchableOpacity onPress={() => router.back()} hitSlop={10} style={styles.backBtn}>
           <Ionicons name="chevron-back" size={26} color={palette.text} />
         </TouchableOpacity>
-        <View style={{ flex: 1, marginLeft: 8 }}>
+        <View style={{ flex: 1 }}>
           <Text style={[styles.headerTitle, { color: palette.text }]}>Schedule</Text>
-          <Text style={[styles.headerSub, { color: palette.textMuted }]}>
-            {displayed.length} upcoming events
-          </Text>
+          {child && children.length > 1 && (
+            <Text style={[styles.headerSub, { color: palette.textMuted }]}>
+              Viewing {child.firstName || child.fullName}
+            </Text>
+          )}
         </View>
+        <View style={{ width: 36 }} />
       </View>
 
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        style={{ flexGrow: 0 }}
-        contentContainerStyle={styles.filterRow}>
-        {filters.map((f) => (
-          <TouchableOpacity
-            key={f}
-            style={[
-              styles.filterPill,
-              {
-                backgroundColor: filter === f ? '#005EC4' : 'transparent',
-                borderColor: filter === f ? '#005EC4' : palette.text + '40',
-              },
-            ]}
-            onPress={() => setFilter(f)}
-            activeOpacity={0.75}>
-            <Text style={[styles.filterText, { color: filter === f ? 'white' : palette.text }]}>
-              {f}
-            </Text>
-          </TouchableOpacity>
-        ))}
-      </ScrollView>
-
-      <ScrollView
-        style={{ flex: 1 }}
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ paddingBottom: insets.bottom + 100 }}>
-        {displayed.map((item, i) => {
-          const color = TYPE_COLOR[item.type] ?? '#94A3B8';
-          const days = daysUntil(item.date);
-          const urgent = days >= 0 && days <= 3;
-          const isLast = i === displayed.length - 1;
-          return (
-            <View
-              key={item.id}
-              style={[
-                styles.row,
-                !isLast && {
-                  borderBottomWidth: StyleSheet.hairlineWidth,
-                  borderBottomColor: palette.border,
-                },
-              ]}>
-              <View style={styles.dateCol}>
-                <Text style={[styles.dateMonth, { color: palette.textMuted }]}>
-                  {format(parseISO(item.date), 'MMM').toUpperCase()}
+      {isLoading ? (
+        <View style={styles.loader}>
+          <ActivityIndicator size="large" color="#005EC4" />
+        </View>
+      ) : (
+        <ScrollView
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={{ paddingBottom: insets.bottom + 100 }}>
+          {/* Hero banner */}
+          <LinearGradient
+            colors={isDark ? ['#0f1e3a', '#0B1220'] : ['#EFF6FF', '#F8FAFC']}
+            style={styles.heroBanner}>
+            <View>
+              <Text style={[styles.heroTitle, { color: palette.text }]}>Academic Calendar</Text>
+              <Text style={[styles.heroSub, { color: palette.textMuted }]}>
+                {format(new Date(), 'MMMM yyyy')}
+              </Text>
+            </View>
+            <View style={styles.heroStats}>
+              <View style={styles.heroStat}>
+                <Text style={[styles.heroStatNum, { color: palette.text }]}>
+                  {todayCount > 0 ? todayCount : allItems.length}
                 </Text>
-                <Text style={[styles.dateDay, { color: urgent ? color : palette.text }]}>
-                  {format(parseISO(item.date), 'd')}
-                </Text>
-                <Text style={[styles.dateWeekday, { color: palette.textMuted }]}>
-                  {format(parseISO(item.date), 'EEE')}
+                <Text style={[styles.heroStatLabel, { color: palette.textMuted }]}>
+                  {todayCount > 0 ? 'Today' : 'Total'}
                 </Text>
               </View>
-              <View style={[styles.accentBar, { backgroundColor: color }]} />
-              <View style={styles.content}>
-                <View style={styles.contentTop}>
-                  <View style={[styles.typePill, { backgroundColor: color + '18' }]}>
-                    <Text style={[styles.typeText, { color }]}>{item.type}</Text>
-                  </View>
-                  <Text style={[styles.urgency, { color: urgent ? color : palette.textMuted }]}>
-                    {days < 0
-                      ? 'Past'
-                      : days === 0
-                        ? 'Today'
-                        : days === 1
-                          ? 'Tomorrow'
-                          : `In ${days}d`}
-                  </Text>
-                </View>
-                <Text style={[styles.itemTitle, { color: palette.text }]}>{item.title}</Text>
-                <Text style={[styles.itemSubject, { color: palette.textMuted }]}>
-                  {item.subject}
-                </Text>
+              <View style={[styles.heroStatDivider, { backgroundColor: palette.border }]} />
+              <View style={styles.heroStat}>
+                <Text style={[styles.heroStatNum, { color: palette.text }]}>{upcomingCount}</Text>
+                <Text style={[styles.heroStatLabel, { color: palette.textMuted }]}>Upcoming</Text>
               </View>
             </View>
-          );
-        })}
-      </ScrollView>
+          </LinearGradient>
+
+          {/* Filter chips */}
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.chipRow}>
+            {FILTERS.map((f) => {
+              const isActive = f === filter;
+              const meta = f !== 'All' ? TYPE_META[f] : null;
+              return (
+                <TouchableOpacity
+                  key={f}
+                  activeOpacity={0.78}
+                  onPress={() => setFilter(f)}
+                  style={[
+                    styles.chip,
+                    {
+                      backgroundColor: isActive
+                        ? meta
+                          ? meta.color
+                          : '#005EC4'
+                        : isDark
+                          ? 'rgba(255,255,255,0.07)'
+                          : 'rgba(0,0,0,0.05)',
+                    },
+                  ]}>
+                  {meta && (
+                    <Ionicons
+                      name={meta.icon as any}
+                      size={13}
+                      color={isActive ? 'white' : palette.textMuted}
+                    />
+                  )}
+                  <Text style={[styles.chipTxt, { color: isActive ? 'white' : palette.textMuted }]}>
+                    {f}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+
+          {/* Groups */}
+          {groups.length === 0 ? (
+            <View style={styles.empty}>
+              <View style={[styles.emptyIcon, { backgroundColor: isDark ? '#1F2937' : '#F1F5F9' }]}>
+                <Ionicons name="calendar-outline" size={28} color={palette.textMuted} />
+              </View>
+              <Text style={[styles.emptyTitle, { color: palette.text }]}>No items</Text>
+              <Text style={[styles.emptySub, { color: palette.textMuted }]}>
+                {filter !== 'All'
+                  ? `No ${filter.toLowerCase()} items scheduled.`
+                  : 'Nothing on the schedule yet.'}
+              </Text>
+            </View>
+          ) : (
+            <View style={{ paddingHorizontal: 16, gap: 24 }}>
+              {groups.map((group) => (
+                <View key={group.dateKey}>
+                  <View style={styles.dateHeaderRow}>
+                    {group.isToday ? (
+                      <View style={styles.todayBadge}>
+                        <View style={styles.todayDot} />
+                        <Text style={styles.todayTxt}>Today</Text>
+                      </View>
+                    ) : group.isTomorrow ? (
+                      <View
+                        style={[
+                          styles.tomorrowBadge,
+                          { backgroundColor: isDark ? '#1F2937' : '#F1F5F9' },
+                        ]}>
+                        <Text style={[styles.tomorrowTxt, { color: palette.textMuted }]}>
+                          Tomorrow
+                        </Text>
+                      </View>
+                    ) : (
+                      <Text style={[styles.dateHeader, { color: palette.textMuted }]}>
+                        {group.dateLabel}
+                      </Text>
+                    )}
+                    <View style={[styles.dateLine, { backgroundColor: palette.border }]} />
+                  </View>
+                  <View style={{ gap: 10 }}>
+                    {group.items.map((item) => (
+                      <ScheduleCard key={item.id} item={item} palette={palette} />
+                    ))}
+                  </View>
+                </View>
+              ))}
+            </View>
+          )}
+        </ScrollView>
+      )}
     </View>
   );
 }
 
+/* ─── Styles ─────────────────────────────────────────────────── */
 const styles = StyleSheet.create({
   root: { flex: 1 },
   header: {
@@ -209,42 +334,94 @@ const styles = StyleSheet.create({
     paddingBottom: 12,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
+  backBtn: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
   headerTitle: { fontFamily: 'Cabinet-Bold', fontSize: 22, letterSpacing: -0.3 },
   headerSub: { fontFamily: 'Nunito', fontSize: 12, marginTop: 1 },
-  filterRow: { paddingHorizontal: 20, paddingVertical: 14, gap: 8, flexDirection: 'row' },
-  filterPill: {
-    borderRadius: 10,
-    borderWidth: 1,
-    paddingHorizontal: 14,
-    paddingVertical: 5,
-    width: 'auto',
-    height: 32,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  filterText: { fontFamily: 'NunitoSemiBold', fontSize: 13 },
-  row: {
-    flexDirection: 'row',
-    paddingHorizontal: 20,
-    paddingVertical: 16,
-    alignItems: 'stretch',
-    position: 'relative',
-  },
-  dateCol: { width: 42, alignItems: 'center', marginRight: 14 },
-  dateMonth: { fontFamily: 'NunitoBold', fontSize: 9, letterSpacing: 0.5 },
-  dateDay: { fontFamily: 'Cabinet-Black', fontSize: 26, letterSpacing: -0.5, lineHeight: 28 },
-  dateWeekday: { fontFamily: 'Nunito', fontSize: 9, marginTop: 1 },
-  accentBar: { width: 3, borderRadius: 2, marginRight: 14, minHeight: 56 },
-  content: { flex: 1 },
-  contentTop: {
+  loader: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+
+  heroBanner: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    marginHorizontal: 16,
+    marginTop: 16,
+    borderRadius: 20,
+    padding: 20,
+  },
+  heroTitle: { fontSize: 18, fontFamily: 'Cabinet-Bold', letterSpacing: -0.3 },
+  heroSub: { fontSize: 13, marginTop: 3, fontFamily: 'Nunito' },
+  heroStats: { flexDirection: 'row', alignItems: 'center', gap: 16 },
+  heroStat: { alignItems: 'center' },
+  heroStatNum: { fontSize: 24, fontFamily: 'Cabinet-Black', letterSpacing: -0.5 },
+  heroStatLabel: { fontSize: 11, marginTop: 1, fontFamily: 'Nunito' },
+  heroStatDivider: { width: 1, height: 28 },
+
+  chipRow: { paddingHorizontal: 16, gap: 8, paddingVertical: 16 },
+  chip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 999,
+  },
+  chipTxt: { fontSize: 13, fontFamily: 'NunitoBold' },
+
+  dateHeaderRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 12 },
+  dateHeader: {
+    fontSize: 12,
+    fontFamily: 'NunitoBold',
+    letterSpacing: 0.4,
+    textTransform: 'uppercase',
+  },
+  dateLine: { flex: 1, height: StyleSheet.hairlineWidth },
+  todayBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: '#ECFDF5',
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  todayDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#10B981' },
+  todayTxt: { fontSize: 12, fontFamily: 'NunitoBold', color: '#059669' },
+  tomorrowBadge: { borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 },
+  tomorrowTxt: { fontSize: 12, fontFamily: 'NunitoBold' },
+
+  empty: { alignItems: 'center', paddingTop: 72, gap: 10 },
+  emptyIcon: {
+    width: 60,
+    height: 60,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
     marginBottom: 4,
   },
-  typePill: { borderRadius: 6, paddingHorizontal: 8, paddingVertical: 3 },
-  typeText: { fontFamily: 'NunitoBold', fontSize: 10, letterSpacing: 0.3 },
-  urgency: { fontFamily: 'NunitoBold', fontSize: 11 },
-  itemTitle: { fontFamily: 'NunitoBold', fontSize: 14, lineHeight: 20 },
-  itemSubject: { fontFamily: 'Nunito', fontSize: 12, marginTop: 2 },
+  emptyTitle: { fontSize: 16, fontFamily: 'NunitoBold' },
+  emptySub: { fontSize: 13, textAlign: 'center', maxWidth: 260, lineHeight: 19, fontFamily: 'Nunito' },
+});
+
+const ic = StyleSheet.create({
+  card: {
+    borderRadius: 16,
+    borderWidth: 1,
+    flexDirection: 'row',
+    overflow: 'hidden',
+    minHeight: 64,
+  },
+  accentBar: { width: 4 },
+  body: { flex: 1, flexDirection: 'row', padding: 14, gap: 10 },
+  iconWrap: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  typePill: { borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3, marginBottom: 4 },
+  typeTxt: { fontSize: 10, fontFamily: 'NunitoBold', letterSpacing: 0.3 },
+  title: { fontSize: 14, fontFamily: 'NunitoBold', lineHeight: 20 },
+  subject: { fontSize: 12, fontFamily: 'Nunito', marginTop: 2 },
 });

@@ -8,6 +8,7 @@ import {
   ActivityIndicator,
   StatusBar,
   StyleSheet,
+  Alert,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -55,6 +56,7 @@ function notifMeta(item: NotificationItem): { icon: string; color: string } {
   if (type.includes('FINANCE') || type.includes('PAYMENT')) return { icon: 'card-outline', color: '#10B981' };
   if (type.includes('ATTEND')) return { icon: 'calendar-outline', color: '#8B5CF6' };
   if (type.includes('CONDUCT') || type.includes('DISCIPLINE')) return { icon: 'shield-outline', color: '#EF4444' };
+  if (type.includes('PERMISSION')) return { icon: 'exit-outline', color: '#005EC4' };
   return { icon: 'notifications-outline', color: '#64748B' };
 }
 
@@ -124,6 +126,7 @@ export default function ParentNotifications() {
     if (!item.isRead) {
       await notificationsService.markAsRead(item.id);
       await queryClient.invalidateQueries({ queryKey: ['parent', 'notifications'] });
+      await queryClient.invalidateQueries({ queryKey: ['notifications', 'unread-count'] });
     }
 
     const type = String(item.type || '').toUpperCase();
@@ -135,6 +138,14 @@ export default function ParentNotifications() {
 
     if (type.includes('FINANCE') || type.includes('PAYMENT')) {
       router.push('/(app)/parent/financials' as any);
+      return;
+    }
+
+    if (type.includes('PERMISSION') && item.data?.studentId) {
+      router.push({
+        pathname: '/(app)/parent/academics/student',
+        params: { studentId: String(item.data.studentId), tab: 'discipline' },
+      } as any);
       return;
     }
 
@@ -167,6 +178,32 @@ export default function ParentNotifications() {
   const markAll = async () => {
     await notificationsService.markAllAsRead();
     await queryClient.invalidateQueries({ queryKey: ['parent', 'notifications'] });
+    await queryClient.invalidateQueries({ queryKey: ['notifications', 'unread-count'] });
+  };
+
+  const dismissOne = async (item: NotificationItem) => {
+    await notificationsService.dismissNotification(item.id);
+    await queryClient.invalidateQueries({ queryKey: ['parent', 'notifications'] });
+    await queryClient.invalidateQueries({ queryKey: ['notifications', 'unread-count'] });
+  };
+
+  const confirmClearAll = () => {
+    Alert.alert(
+      'Clear all notifications?',
+      'This will remove all your notifications. This cannot be undone.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Clear All',
+          style: 'destructive',
+          onPress: async () => {
+            await notificationsService.clearAllNotifications();
+            await queryClient.invalidateQueries({ queryKey: ['parent', 'notifications'] });
+            await queryClient.invalidateQueries({ queryKey: ['notifications', 'unread-count'] });
+          },
+        },
+      ],
+    );
   };
 
   const getTitle = (item: NotificationItem) =>
@@ -196,11 +233,18 @@ export default function ParentNotifications() {
           )}
         </View>
 
-        {unreadCount > 0 && (
-          <TouchableOpacity onPress={markAll} hitSlop={8}>
-            <Text style={[styles.markAllBtn, { color: palette.primary }]}>Mark all read</Text>
-          </TouchableOpacity>
-        )}
+        <View style={styles.headerActions}>
+          {unreadCount > 0 && (
+            <TouchableOpacity onPress={markAll} hitSlop={8}>
+              <Text style={[styles.markAllBtn, { color: palette.primary }]}>Mark all read</Text>
+            </TouchableOpacity>
+          )}
+          {notifications.length > 0 && (
+            <TouchableOpacity onPress={confirmClearAll} hitSlop={8}>
+              <Ionicons name="trash-outline" size={20} color={palette.textMuted} />
+            </TouchableOpacity>
+          )}
+        </View>
       </View>
 
       {isLoading ? (
@@ -259,8 +303,10 @@ export default function ParentNotifications() {
                   </Text>
                 </View>
 
-                {/* Chevron */}
-                <Ionicons name="chevron-forward" size={16} color={palette.textMuted} style={{ opacity: 0.5 }} />
+                {/* Dismiss */}
+                <TouchableOpacity onPress={() => dismissOne(item)} hitSlop={10} style={{ padding: 4 }}>
+                  <Ionicons name="close" size={16} color={palette.textMuted} style={{ opacity: 0.5 }} />
+                </TouchableOpacity>
               </TouchableOpacity>
             );
           }}
@@ -300,6 +346,11 @@ const styles = StyleSheet.create({
   markAllBtn: {
     fontFamily: 'NunitoSemiBold',
     fontSize: 13,
+  },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
   },
   loader: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   groupLabel: {

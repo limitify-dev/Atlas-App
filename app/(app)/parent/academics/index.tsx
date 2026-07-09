@@ -38,28 +38,18 @@ const QUICK_ACTIONS = [
     label: 'Schedule',
     color: '#3B82F6',
     route: '/(app)/parent/academics/exam-schedule' as const,
-    tab: null,
-  },
-  {
-    icon: 'book-outline' as const,
-    label: 'Assignments',
-    color: '#F59E0B',
-    route: '/(app)/parent/academics/assignments' as const,
-    tab: null,
   },
   {
     icon: 'library-outline' as const,
     label: 'Courses & Teachers',
     color: '#8B5CF6',
     route: '/(app)/parent/academics/courses' as const,
-    tab: null,
   },
   {
     icon: 'people-outline' as const,
     label: 'Consultation',
     color: '#EC4899',
     route: '/(app)/parent/academics/consultation-day' as const,
-    tab: null,
   },
 ];
 
@@ -546,12 +536,10 @@ export default function Academics() {
                   },
                 ]}
                 onPress={() =>
-                  action.tab
-                    ? router.push({
-                        pathname: action.route as any,
-                        params: { studentId: child?.id ?? '', tab: action.tab },
-                      } as any)
-                    : router.push(action.route as any)
+                  router.push({
+                    pathname: action.route as any,
+                    params: { studentId: child?.id ?? '' },
+                  } as any)
                 }
                 activeOpacity={0.6}>
                 <View style={[styles.quickIcon, { backgroundColor: action.color + '18' }]}>

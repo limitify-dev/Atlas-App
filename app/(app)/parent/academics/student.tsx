@@ -4,6 +4,7 @@ import {
   Text,
   ScrollView,
   TouchableOpacity,
+  Pressable,
   StatusBar,
   ActivityIndicator,
   StyleSheet,
@@ -13,13 +14,15 @@ import {
   KeyboardAvoidingView,
   Platform,
 } from 'react-native';
+import DateTimePicker from '@react-native-community/datetimepicker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Ionicons } from '@expo/vector-icons';
-import { format, subDays, isWeekend, parseISO } from 'date-fns';
+import { format, subDays, isWeekend, parseISO, isSameDay } from 'date-fns';
 import { Linking } from 'react-native';
 import { useParentChildren } from '@/hooks/useParentChildren';
+import { useCreatePermission } from '@/hooks/usePermissions';
 import { AttendanceService } from '@/api/services/attendance.service';
 import { ConductService } from '@/api/services/conduct.service';
 import { PermissionService } from '@/api/services/permissions.service';
@@ -27,15 +30,21 @@ import { academicsService } from '@/api/services/academics.service';
 import { parentService } from '@/api/services/parent.service';
 import { CachedImage as Image } from '@/components/ui/CachedImage';
 import { useTheme } from '@/context/ThemeContext';
+import type { Permission, ConductRecord } from '@/types/api';
 
 const { width: SW } = Dimensions.get('window');
 
 function sanctionColor(type: string) {
   const t = (type || '').toUpperCase();
-  if (t === 'HIGH' || t === 'SUSPENSION') return '#DC2626';
-  if (t === 'MEDIUM' || t === 'DETENTION') return '#EF4444';
-  if (t === 'LOW' || t === 'WARNING') return '#F59E0B';
+  if (t === 'SUSPENSION') return '#DC2626';
+  if (t === 'DETENTION') return '#EF4444';
+  if (t === 'WARNING') return '#F59E0B';
+  if (t === 'PRAISE') return '#10B981';
   return '#3B82F6';
+}
+
+function titleCase(s: string) {
+  return s.charAt(0) + s.slice(1).toLowerCase();
 }
 
 type TabKey = 'subjects' | 'attendance' | 'discipline' | 'reports';
@@ -54,6 +63,16 @@ const ATT_COLOR: Record<string, string> = {
   EXCUSED: '#3B82F6',
   NONE: '#E2E8F0',
 };
+
+const DAYS_OF_WEEK = [
+  { value: 0, label: 'Sun' },
+  { value: 1, label: 'Mon' },
+  { value: 2, label: 'Tue' },
+  { value: 3, label: 'Wed' },
+  { value: 4, label: 'Thu' },
+  { value: 5, label: 'Fri' },
+  { value: 6, label: 'Sat' },
+];
 
 function gradeColor(g: number) {
   return g >= 90 ? '#10B981' : g >= 75 ? '#3B82F6' : g >= 60 ? '#F59E0B' : '#EF4444';
@@ -79,10 +98,26 @@ export default function ParentStudentDetail() {
     tab?: string;
   }>();
   const { data: children = [] } = useParentChildren();
+  const queryClient = useQueryClient();
+  const createPermission = useCreatePermission();
   const [activeTab, setActiveTab] = useState<TabKey>((initialTab as TabKey) || 'subjects');
   const [expandedComment, setExpandedComment] = useState<string | null>(null);
   const [permModalOpen, setPermModalOpen] = useState(false);
-  const [permForm, setPermForm] = useState({ title: '', fromDate: '', toDate: '', reason: '' });
+  const [permForm, setPermForm] = useState({
+    type: 'ONE_TIME' as 'ONE_TIME' | 'RECURRING',
+    title: '',
+    fromDate: new Date(),
+    toDate: new Date(),
+    fromTime: new Date(),
+    toTime: new Date(),
+    reason: '',
+    scheduleDays: [] as number[],
+  });
+  const [permError, setPermError] = useState<string | null>(null);
+  const [activeDateField, setActiveDateField] = useState<
+    'fromDate' | 'toDate' | 'fromTime' | 'toTime' | null
+  >(null);
+  const [viewingPermission, setViewingPermission] = useState<Permission | null>(null);
 
   const student = useMemo(
     () => children.find((c) => c.id === studentId) ?? null,
@@ -140,13 +175,17 @@ export default function ParentStudentDetail() {
   });
   const reportCards = Array.isArray(reportCardsData) ? reportCardsData : [];
 
-  const { data: conductRecordsData } = useQuery({
+  const {
+    data: conductRecordsData,
+    isError: sanctionsError,
+    refetch: refetchSanctions,
+  } = useQuery({
     queryKey: ['parent', 'student', studentId, 'conduct-records'],
     queryFn: () => ConductService.getStudentConductRecords(studentId, { limit: 50 }),
     enabled: !!studentId,
     staleTime: 120_000,
   });
-  const sanctions = Array.isArray((conductRecordsData as any)?.data)
+  const sanctions: ConductRecord[] = Array.isArray((conductRecordsData as any)?.data)
     ? (conductRecordsData as any).data
     : Array.isArray(conductRecordsData)
       ? (conductRecordsData as any)
@@ -163,7 +202,12 @@ export default function ParentStudentDetail() {
     enabled: !!studentId,
     staleTime: 60_000,
   });
-  const { data: conduct, isLoading: conductLoading } = useQuery({
+  const {
+    data: conduct,
+    isLoading: conductLoading,
+    isError: conductError,
+    refetch: refetchConduct,
+  } = useQuery({
     queryKey: ['parent', 'student', studentId, 'conduct'],
     queryFn: () => ConductService.getStudentPoints(studentId),
     enabled: !!studentId,
@@ -565,6 +609,12 @@ export default function ParentStudentDetail() {
             <View style={[styles.conductRow, { borderBottomColor: palette.border }]}>
               {conductLoading ? (
                 <ActivityIndicator color="#005EC4" />
+              ) : conductError ? (
+                <TouchableOpacity onPress={() => refetchConduct()} style={{ alignItems: 'center' }}>
+                  <Text style={{ color: '#EF4444', fontFamily: 'NunitoSemiBold', fontSize: 13 }}>
+                    Couldn&apos;t load conduct points — tap to retry
+                  </Text>
+                </TouchableOpacity>
               ) : (
                 <>
                   <View style={styles.conductLeft}>
@@ -621,19 +671,26 @@ export default function ParentStudentDetail() {
                 {sanctions.length}
               </Text>
             </View>
-            {sanctions.length === 0 ? (
+            {sanctionsError ? (
+              <TouchableOpacity onPress={() => refetchSanctions()} style={styles.emptyRow}>
+                <Text style={{ color: '#EF4444', fontFamily: 'NunitoSemiBold', fontSize: 13 }}>
+                  Couldn&apos;t load sanctions — tap to retry
+                </Text>
+              </TouchableOpacity>
+            ) : sanctions.length === 0 ? (
               <View style={styles.emptyRow}>
                 <Text style={[styles.emptyText, { color: palette.textMuted }]}>
                   No sanctions recorded
                 </Text>
               </View>
             ) : (
-              sanctions.map((s: any, i: number) => {
-                const label = String(s.severity || s.incidentType || 'Incident');
-                const color = sanctionColor(label);
-                const reason = s.incidentDescription || s.reason || s.incidentType || '';
-                const who = s.reportedBy || s.teacherName || '';
-                const when = s.incidentDate ? shortDate(s.incidentDate) : '';
+              sanctions.map((s, i) => {
+                const label = titleCase(s.type || 'Incident');
+                const color = sanctionColor(s.type);
+                const reason = s.description || '';
+                const who = s.reporterName || '';
+                const when = s.date ? shortDate(s.date) : '';
+                const points = s.pointsDeducted ? `-${s.pointsDeducted} pts` : '';
                 const isLast = i === sanctions.length - 1;
                 return (
                   <View
@@ -655,7 +712,7 @@ export default function ParentStudentDetail() {
                         {reason}
                       </Text>
                       <Text style={[styles.sanctionMeta, { color: palette.textMuted }]}>
-                        {[who, when].filter(Boolean).join(' · ')}
+                        {[who, when, points].filter(Boolean).join(' · ')}
                       </Text>
                     </View>
                   </View>
@@ -699,8 +756,9 @@ export default function ParentStudentDetail() {
                         : '#94A3B8';
                 const isLast = i === Math.min(permissions.length, 10) - 1;
                 return (
-                  <View
+                  <Pressable
                     key={perm.id}
+                    onPress={() => setViewingPermission(perm)}
                     style={[
                       styles.permRow,
                       !isLast && {
@@ -727,7 +785,8 @@ export default function ParentStudentDetail() {
                     <View style={[styles.statusPill, { backgroundColor: color + '18' }]}>
                       <Text style={[styles.statusPillText, { color }]}>{statusKey}</Text>
                     </View>
-                  </View>
+                    <Ionicons name="chevron-forward" size={14} color={palette.textMuted} style={{ marginLeft: 6, opacity: 0.5 }} />
+                  </Pressable>
                 );
               })
             )}
@@ -821,6 +880,33 @@ export default function ParentStudentDetail() {
             <View style={styles.modalHandle} />
             <Text style={[styles.modalTitle, { color: palette.text }]}>Request Permission</Text>
 
+            {/* TYPE SELECTOR */}
+            <View style={[styles.typeToggle, { backgroundColor: isDark ? '#2C2C2E' : '#F1F5F9' }]}>
+              {(['ONE_TIME', 'RECURRING'] as const).map((type) => (
+                <Pressable
+                  key={type}
+                  onPress={() =>
+                    setPermForm((f) => ({
+                      ...f,
+                      type,
+                      scheduleDays: type === 'ONE_TIME' ? [] : f.scheduleDays,
+                    }))
+                  }
+                  style={[
+                    styles.typeToggleBtn,
+                    { backgroundColor: permForm.type === type ? (isDark ? '#1C1C1E' : '#FFFFFF') : 'transparent' },
+                  ]}>
+                  <Text
+                    style={{
+                      fontFamily: 'NunitoBold',
+                      color: permForm.type === type ? palette.text : palette.textMuted,
+                    }}>
+                    {type === 'ONE_TIME' ? 'One-Time' : 'Recurring'}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+
             <Text style={[styles.inputLabel, { color: palette.textMuted }]}>Title</Text>
             <TextInput
               style={[
@@ -836,31 +922,131 @@ export default function ParentStudentDetail() {
             <View style={styles.modalRow}>
               <View style={{ flex: 1 }}>
                 <Text style={[styles.inputLabel, { color: palette.textMuted }]}>From date</Text>
-                <TextInput
+                <Pressable
+                  onPress={() => setActiveDateField(activeDateField === 'fromDate' ? null : 'fromDate')}
                   style={[
                     styles.input,
-                    { backgroundColor: isDark ? '#2C2C2E' : '#F1F5F9', color: palette.text },
-                  ]}
-                  placeholder="YYYY-MM-DD"
-                  placeholderTextColor={palette.textMuted}
-                  value={permForm.fromDate}
-                  onChangeText={(v) => setPermForm((f) => ({ ...f, fromDate: v }))}
-                />
+                    { backgroundColor: isDark ? '#2C2C2E' : '#F1F5F9', justifyContent: 'center' },
+                  ]}>
+                  <Text style={{ color: palette.text }}>{format(permForm.fromDate, 'MMM d, yyyy')}</Text>
+                </Pressable>
+                {activeDateField === 'fromDate' && (
+                  <DateTimePicker
+                    value={permForm.fromDate}
+                    mode="date"
+                    display="default"
+                    onChange={(_: any, selected?: Date) => {
+                      setActiveDateField(null);
+                      if (selected) setPermForm((f) => ({ ...f, fromDate: selected }));
+                    }}
+                  />
+                )}
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={[styles.inputLabel, { color: palette.textMuted }]}>To date</Text>
-                <TextInput
+                <Pressable
+                  onPress={() => setActiveDateField(activeDateField === 'toDate' ? null : 'toDate')}
                   style={[
                     styles.input,
-                    { backgroundColor: isDark ? '#2C2C2E' : '#F1F5F9', color: palette.text },
-                  ]}
-                  placeholder="YYYY-MM-DD"
-                  placeholderTextColor={palette.textMuted}
-                  value={permForm.toDate}
-                  onChangeText={(v) => setPermForm((f) => ({ ...f, toDate: v }))}
-                />
+                    { backgroundColor: isDark ? '#2C2C2E' : '#F1F5F9', justifyContent: 'center' },
+                  ]}>
+                  <Text style={{ color: palette.text }}>{format(permForm.toDate, 'MMM d, yyyy')}</Text>
+                </Pressable>
+                {activeDateField === 'toDate' && (
+                  <DateTimePicker
+                    value={permForm.toDate}
+                    mode="date"
+                    display="default"
+                    onChange={(_: any, selected?: Date) => {
+                      setActiveDateField(null);
+                      if (selected) setPermForm((f) => ({ ...f, toDate: selected }));
+                    }}
+                  />
+                )}
               </View>
             </View>
+
+            {/* TIME FRAME — only for a same-day One-Time request */}
+            {permForm.type === 'ONE_TIME' && isSameDay(permForm.fromDate, permForm.toDate) && (
+              <View style={styles.modalRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.inputLabel, { color: palette.textMuted }]}>From time</Text>
+                  <Pressable
+                    onPress={() => setActiveDateField(activeDateField === 'fromTime' ? null : 'fromTime')}
+                    style={[
+                      styles.input,
+                      { backgroundColor: isDark ? '#2C2C2E' : '#F1F5F9', justifyContent: 'center' },
+                    ]}>
+                    <Text style={{ color: palette.text }}>{format(permForm.fromTime, 'h:mm a')}</Text>
+                  </Pressable>
+                  {activeDateField === 'fromTime' && (
+                    <DateTimePicker
+                      value={permForm.fromTime}
+                      mode="time"
+                      display="default"
+                      onChange={(_: any, selected?: Date) => {
+                        setActiveDateField(null);
+                        if (selected) setPermForm((f) => ({ ...f, fromTime: selected }));
+                      }}
+                    />
+                  )}
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.inputLabel, { color: palette.textMuted }]}>To time</Text>
+                  <Pressable
+                    onPress={() => setActiveDateField(activeDateField === 'toTime' ? null : 'toTime')}
+                    style={[
+                      styles.input,
+                      { backgroundColor: isDark ? '#2C2C2E' : '#F1F5F9', justifyContent: 'center' },
+                    ]}>
+                    <Text style={{ color: palette.text }}>{format(permForm.toTime, 'h:mm a')}</Text>
+                  </Pressable>
+                  {activeDateField === 'toTime' && (
+                    <DateTimePicker
+                      value={permForm.toTime}
+                      mode="time"
+                      display="default"
+                      onChange={(_: any, selected?: Date) => {
+                        setActiveDateField(null);
+                        if (selected) setPermForm((f) => ({ ...f, toTime: selected }));
+                      }}
+                    />
+                  )}
+                </View>
+              </View>
+            )}
+
+            {/* SCHEDULE DAYS — only for Recurring */}
+            {permForm.type === 'RECURRING' && (
+              <View style={{ marginBottom: 6 }}>
+                <Text style={[styles.inputLabel, { color: palette.textMuted }]}>Days of week</Text>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                  {DAYS_OF_WEEK.map((day) => {
+                    const isSelected = permForm.scheduleDays.includes(day.value);
+                    return (
+                      <Pressable
+                        key={day.value}
+                        onPress={() =>
+                          setPermForm((f) => ({
+                            ...f,
+                            scheduleDays: isSelected
+                              ? f.scheduleDays.filter((d) => d !== day.value)
+                              : [...f.scheduleDays, day.value].sort(),
+                          }))
+                        }
+                        style={[
+                          styles.dayChip,
+                          { backgroundColor: isSelected ? '#005EC4' : (isDark ? '#2C2C2E' : '#F1F5F9') },
+                        ]}>
+                        <Text style={{ fontFamily: 'NunitoBold', fontSize: 13, color: isSelected ? '#FFFFFF' : palette.textMuted }}>
+                          {day.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+            )}
 
             <Text style={[styles.inputLabel, { color: palette.textMuted }]}>Reason</Text>
             <TextInput
@@ -876,21 +1062,185 @@ export default function ParentStudentDetail() {
               onChangeText={(v) => setPermForm((f) => ({ ...f, reason: v }))}
             />
 
+            {permError && (
+              <Text style={{ color: '#EF4444', fontSize: 12, marginTop: 8 }}>{permError}</Text>
+            )}
+
             <TouchableOpacity
-              style={styles.modalSubmitBtn}
+              style={[styles.modalSubmitBtn, createPermission.isPending && { opacity: 0.6 }]}
               activeOpacity={0.8}
+              disabled={createPermission.isPending}
               onPress={() => {
-                setPermModalOpen(false);
-                setPermForm({ title: '', fromDate: '', toDate: '', reason: '' });
+                if (!permForm.title.trim() || !permForm.reason.trim()) {
+                  setPermError('Please fill in a title and reason.');
+                  return;
+                }
+                if (permForm.toDate < permForm.fromDate) {
+                  setPermError('To date must be on or after the from date.');
+                  return;
+                }
+                if (permForm.type === 'RECURRING' && permForm.scheduleDays.length === 0) {
+                  setPermError('Select at least one day for a recurring permission.');
+                  return;
+                }
+                const sameDayOneTime =
+                  permForm.type === 'ONE_TIME' && isSameDay(permForm.fromDate, permForm.toDate);
+                if (sameDayOneTime && permForm.toTime <= permForm.fromTime) {
+                  setPermError('To time must be after the from time.');
+                  return;
+                }
+                setPermError(null);
+                createPermission.mutate(
+                  {
+                    studentId,
+                    title: permForm.title.trim(),
+                    reason: permForm.reason.trim(),
+                    permissionType: permForm.type,
+                    fromDate: format(permForm.fromDate, 'yyyy-MM-dd'),
+                    toDate: format(permForm.toDate, 'yyyy-MM-dd'),
+                    fromTime: sameDayOneTime ? format(permForm.fromTime, 'HH:mm') : undefined,
+                    toTime: sameDayOneTime ? format(permForm.toTime, 'HH:mm') : undefined,
+                    scheduleDays: permForm.type === 'RECURRING' ? permForm.scheduleDays : undefined,
+                  },
+                  {
+                    onSuccess: () => {
+                      queryClient.invalidateQueries({
+                        queryKey: ['parent', 'student', studentId, 'permissions'],
+                      });
+                      setPermModalOpen(false);
+                      setPermForm({
+                        type: 'ONE_TIME',
+                        title: '',
+                        fromDate: new Date(),
+                        toDate: new Date(),
+                        fromTime: new Date(),
+                        toTime: new Date(),
+                        reason: '',
+                        scheduleDays: [],
+                      });
+                    },
+                    onError: (err: any) => {
+                      setPermError(err?.message || 'Failed to submit request. Please try again.');
+                    },
+                  }
+                );
               }}>
-              <Text style={styles.modalSubmitText}>Submit Request</Text>
+              <Text style={styles.modalSubmitText}>
+                {createPermission.isPending ? 'Submitting…' : 'Submit Request'}
+              </Text>
             </TouchableOpacity>
 
-            <TouchableOpacity style={styles.modalCancelBtn} onPress={() => setPermModalOpen(false)}>
+            <TouchableOpacity
+              style={styles.modalCancelBtn}
+              onPress={() => {
+                setPermError(null);
+                setPermModalOpen(false);
+              }}>
               <Text style={[styles.modalCancelText, { color: palette.textMuted }]}>Cancel</Text>
             </TouchableOpacity>
           </View>
         </KeyboardAvoidingView>
+      </Modal>
+
+      {/* ── Permission detail modal ── */}
+      <Modal
+        visible={!!viewingPermission}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setViewingPermission(null)}>
+        <View style={styles.modalOverlay}>
+          <Pressable style={{ flex: 1 }} onPress={() => setViewingPermission(null)} />
+          {viewingPermission && (
+            <View style={[styles.modalSheet, { backgroundColor: isDark ? '#1C1C1E' : '#FFFFFF' }]}>
+              <View style={styles.modalHandle} />
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                <Text style={[styles.modalTitle, { color: palette.text, marginBottom: 4 }]}>
+                  {viewingPermission.title || 'Permission Request'}
+                </Text>
+                <View
+                  style={[
+                    styles.statusPill,
+                    {
+                      backgroundColor:
+                        (viewingPermission.status === 'APPROVED'
+                          ? '#10B981'
+                          : viewingPermission.status === 'PENDING'
+                            ? '#F59E0B'
+                            : viewingPermission.status === 'REJECTED'
+                              ? '#EF4444'
+                              : '#94A3B8') + '18',
+                    },
+                  ]}>
+                  <Text
+                    style={[
+                      styles.statusPillText,
+                      {
+                        color:
+                          viewingPermission.status === 'APPROVED'
+                            ? '#10B981'
+                            : viewingPermission.status === 'PENDING'
+                              ? '#F59E0B'
+                              : viewingPermission.status === 'REJECTED'
+                                ? '#EF4444'
+                                : '#94A3B8',
+                      },
+                    ]}>
+                    {viewingPermission.status}
+                  </Text>
+                </View>
+              </View>
+
+              <ScrollView showsVerticalScrollIndicator={false} style={{ maxHeight: '70%' }}>
+                <View style={[styles.pillRow, { backgroundColor: isDark ? '#2C2C2E' : '#F1F5F9' }]}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.inputLabel, { color: palette.textMuted, marginTop: 0 }]}>From</Text>
+                    <Text style={{ color: palette.text, fontFamily: 'NunitoBold' }}>
+                      {shortDate(viewingPermission.fromDate)}
+                    </Text>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.inputLabel, { color: palette.textMuted, marginTop: 0 }]}>To</Text>
+                    <Text style={{ color: palette.text, fontFamily: 'NunitoBold' }}>
+                      {shortDate(viewingPermission.toDate)}
+                    </Text>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.inputLabel, { color: palette.textMuted, marginTop: 0 }]}>Requested by</Text>
+                    <Text style={{ color: palette.text, fontFamily: 'NunitoBold' }}>
+                      {viewingPermission.requestedBy === 'PARENT'
+                        ? 'You'
+                        : viewingPermission.requestedBy === 'TEACHER'
+                          ? 'Teacher'
+                          : 'School'}
+                    </Text>
+                  </View>
+                </View>
+
+                <Text style={[styles.inputLabel, { color: palette.textMuted }]}>Reason</Text>
+                <Text style={{ color: palette.text, fontFamily: 'Nunito', fontSize: 14, lineHeight: 20 }}>
+                  {viewingPermission.reason || '—'}
+                </Text>
+
+                {!!viewingPermission.remarks && (
+                  <>
+                    <Text style={[styles.inputLabel, { color: palette.textMuted }]}>
+                      {viewingPermission.status === 'REJECTED' ? 'Reason for decline' : 'Remarks'}
+                    </Text>
+                    <Text style={{ color: palette.text, fontFamily: 'Nunito', fontSize: 14, lineHeight: 20 }}>
+                      {viewingPermission.remarks}
+                    </Text>
+                  </>
+                )}
+              </ScrollView>
+
+              <TouchableOpacity
+                style={[styles.modalCancelBtn, { marginTop: 16 }]}
+                onPress={() => setViewingPermission(null)}>
+                <Text style={[styles.modalCancelText, { color: palette.textMuted }]}>Close</Text>
+              </TouchableOpacity>
+            </View>
+          )}
+        </View>
       </Modal>
     </View>
   );
@@ -1171,6 +1521,13 @@ const styles = StyleSheet.create({
   },
   textArea: { height: 100, textAlignVertical: 'top' },
   modalRow: { flexDirection: 'row', gap: 12 },
+  pillRow: {
+    flexDirection: 'row',
+    borderRadius: 12,
+    padding: 12,
+    marginTop: 14,
+    marginBottom: 4,
+  },
   modalSubmitBtn: {
     borderRadius: 14,
     paddingVertical: 15,
@@ -1181,6 +1538,23 @@ const styles = StyleSheet.create({
   modalSubmitText: { fontFamily: 'NunitoBold', fontSize: 15, color: 'white' },
   modalCancelBtn: { paddingVertical: 12, alignItems: 'center', marginTop: 8 },
   modalCancelText: { fontFamily: 'NunitoSemiBold', fontSize: 14 },
+  typeToggle: {
+    flexDirection: 'row',
+    borderRadius: 14,
+    padding: 4,
+    marginBottom: 10,
+  },
+  typeToggleBtn: {
+    flex: 1,
+    paddingVertical: 10,
+    borderRadius: 10,
+    alignItems: 'center',
+  },
+  dayChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 10,
+  },
 
   // Reports / file list
   emptySubText: {

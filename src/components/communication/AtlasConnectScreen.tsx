@@ -128,6 +128,12 @@ export function AtlasConnectScreen() {
   const directs = filtered.filter((c) => c.type === 'DIRECT');
   const stories = channels; // groups now get their own rows
 
+  // Total unread messages across the inbox (drives the header badge)
+  const totalUnread = useMemo(
+    () => conversations.reduce((sum, c) => sum + (c.unreadCount || 0), 0),
+    [conversations]
+  );
+
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
     await queryClient.invalidateQueries({ queryKey: ['conversations'] });
@@ -174,7 +180,9 @@ export function AtlasConnectScreen() {
 
       {/* ── Header ── */}
       <View style={[styles.header, { paddingTop: insets.top + 10 }]}>
-        <Text style={[styles.headerTitle, { color: palette.text }]}>Messages</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+          <Text style={[styles.headerTitle, { color: palette.text }]}>Messages</Text>
+        </View>
         <TouchableOpacity style={[styles.composeBtn]} onPress={openContacts} activeOpacity={0.75}>
           <Feather name="edit" size={18} color={palette.text} />
         </TouchableOpacity>

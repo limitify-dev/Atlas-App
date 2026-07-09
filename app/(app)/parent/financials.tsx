@@ -10,6 +10,7 @@ import {
   Modal,
   Platform,
   TextInput,
+  RefreshControl,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -23,14 +24,32 @@ import { useTheme } from '@/context/ThemeContext';
 
 type InvoiceType = 'all' | 'library' | 'fees';
 
-const INVOICE_TYPES: { id: InvoiceType; label: string; icon: any; color: string }[] = [
-  { id: 'all', label: 'All', icon: 'layers-outline', color: '#005EC4' },
-  { id: 'library', label: 'Library', icon: 'book-outline', color: '#8B5CF6' },
-  { id: 'fees', label: 'School Fees', icon: 'card-outline', color: '#F59E0B' },
-];
-
 function getInvoiceType(inv: any): 'library' | 'fees' {
   return inv.book ? 'library' : 'fees';
+}
+
+const CATEGORY_COLORS: Record<string, string> = {
+  tuition: '#005EC4',
+  library: '#8B5CF6',
+  transport: '#0D9488',
+  lunch: '#F97316',
+  uniform: '#64748B',
+  exam: '#F59E0B',
+  activity: '#EC4899',
+  other: '#94A3B8',
+};
+
+/** Pill label/color for an invoice: its own category when set, else the generic type. */
+function getInvoiceTag(inv: any): { label: string; color: string } {
+  if (getInvoiceType(inv) === 'library') {
+    return { label: 'Library', color: '#8B5CF6' };
+  }
+  const cat = String(inv.category ?? '').trim();
+  if (!cat) return { label: 'School Fees', color: '#F59E0B' };
+  return {
+    label: cat.charAt(0).toUpperCase() + cat.slice(1).toLowerCase(),
+    color: CATEGORY_COLORS[cat.toLowerCase()] ?? '#F59E0B',
+  };
 }
 
 export default function Financials() {
@@ -51,6 +70,16 @@ export default function Financials() {
     refetchOnWindowFocus: true,
   });
   const queryClient = useQueryClient();
+  const [refreshing, setRefreshing] = useState(false);
+
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      await refetch();
+    } finally {
+      setRefreshing(false);
+    }
+  }, [refetch]);
 
   const summaryCurrency = data?.summary?.currency || 'USD';
   const [paymentNote, setPaymentNote] = useState<string>('');
@@ -60,6 +89,7 @@ export default function Financials() {
       parentService.submitPaymentProof(invoiceId, 'parent_mark_paid', note),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['parent', 'financials'] });
+      queryClient.invalidateQueries({ queryKey: ['parent', 'financials-strip'] });
       Alert.alert('Success', 'Payment notification sent. The bursar will review and mark as paid.');
       setPaymentNote('');
     },
@@ -80,6 +110,7 @@ export default function Financials() {
     }) => parentService.promiseToPay(invoiceId, promisedDate, note),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['parent', 'financials'] });
+      queryClient.invalidateQueries({ queryKey: ['parent', 'financials-strip'] });
     },
     onError: (err: any) => {
       Alert.alert('Error', err?.message || 'Failed to submit payment promise.');
@@ -130,7 +161,10 @@ export default function Financials() {
 
       <ScrollView
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ paddingBottom: insets.bottom + 100 }}>
+        contentContainerStyle={{ paddingBottom: insets.bottom + 100 }}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#005EC4" />
+        }>
         {/* ── Balance Block ── */}
         <View style={styles.balanceBlock}>
           <Text style={[styles.balanceLabel, { color: palette.textMuted }]}>
@@ -216,7 +250,7 @@ export default function Financials() {
             const isPaid = inv.status === 'PAID';
             const isLast = idx === filteredInvoices.length - 1;
             const invType = getInvoiceType(inv);
-            const typeMeta = INVOICE_TYPES.find((t) => t.id === invType)!;
+            const tag = getInvoiceTag(inv);
 
             return (
               <View key={inv.id}>
@@ -239,10 +273,10 @@ export default function Financials() {
                       <View
                         style={[
                           styles.invoiceTypePill,
-                          { backgroundColor: typeMeta.color + '18' },
+                          { backgroundColor: tag.color + '18' },
                         ]}>
-                        <Text style={[styles.invoiceTypeTxt, { color: typeMeta.color }]}>
-                          {typeMeta.label}
+                        <Text style={[styles.invoiceTypeTxt, { color: tag.color }]}>
+                          {tag.label}
                         </Text>
                       </View>
                     </View>
@@ -366,7 +400,7 @@ export default function Financials() {
                         palette={palette}
                       />
                     )}
-                    {inv.gracePeriodApproved && (
+                    {!isPaid && inv.gracePeriodApproved && (
                       <View
                         style={[
                           styles.graceBanner,
@@ -390,7 +424,7 @@ export default function Financials() {
                         </View>
                       </View>
                     )}
-                    {inv.activePromise && (
+                    {!isPaid && inv.activePromise && (
                       <DetailLine
                         label="Extension Requested"
                         value={format(new Date(inv.activePromise.promisedDate), 'MMM d, yyyy')}
@@ -399,7 +433,7 @@ export default function Financials() {
                     )}
 
                     {/* Extension pending banner */}
-                    {inv.activePromise && (
+                    {!isPaid && inv.activePromise && (
                       <View
                         style={[
                           styles.extensionBanner,

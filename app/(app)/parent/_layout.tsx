@@ -199,6 +199,7 @@ export default function ParentLayout() {
                     label="Messages"
                     active={currentRoute === 'communication'}
                     badge={unreadCount > 0 ? unreadCount : undefined}
+                    badgeBorderColor={palette.card}
                     activeColor={palette.primary}
                     inactiveColor={palette.textMuted}
                     onPress={() => {
@@ -344,6 +345,7 @@ function TabItem({
   active,
   onPress,
   badge,
+  badgeBorderColor,
   activeColor,
   inactiveColor,
 }: {
@@ -353,6 +355,7 @@ function TabItem({
   active: boolean;
   onPress: () => void;
   badge?: number;
+  badgeBorderColor?: string;
   activeColor: string;
   inactiveColor: string;
 }) {
@@ -370,13 +373,15 @@ function TabItem({
   return (
     <TouchableOpacity style={styles.tabItem} onPress={handlePress} activeOpacity={0.6}>
       <Animated.View style={[{ alignItems: 'center' }, { transform: [{ scale }] }]}>
-        <Ionicons name={active ? activeIcon : icon} size={24} color={color} />
+        <View style={styles.iconWrapper}>
+          <Ionicons name={active ? activeIcon : icon} size={24} color={color} />
+          {badge != null && badge > 0 && (
+            <View style={[styles.badge, badgeBorderColor && { borderColor: badgeBorderColor }]}>
+              <Text style={styles.badgeText}>{badge > 99 ? '99+' : badge}</Text>
+            </View>
+          )}
+        </View>
         <Text style={[styles.tabLabel, { color }]}>{label}</Text>
-        {badge != null && badge > 0 && (
-          <View style={styles.badge}>
-            <Text style={styles.badgeText}>{badge > 99 ? '99+' : badge}</Text>
-          </View>
-        )}
       </Animated.View>
     </TouchableOpacity>
   );
@@ -394,6 +399,7 @@ const styles = StyleSheet.create({
   tabGroup: { flex: 1, flexDirection: 'row', justifyContent: 'space-around', alignItems: 'center' },
   tabItem: { alignItems: 'center', justifyContent: 'center', minWidth: 70 },
   tabLabel: { fontSize: 10, fontWeight: '600', marginTop: 4 },
+  iconWrapper: { position: 'relative' },
   middleSpace: { width: 50, marginBottom: 30, alignItems: 'center', justifyContent: 'center' },
   circle: {
     width: 64,
@@ -421,8 +427,8 @@ const styles = StyleSheet.create({
   },
   badge: {
     position: 'absolute',
-    top: -4,
-    right: -8,
+    top: -6,
+    right: -10,
     backgroundColor: '#dc2626',
     borderRadius: 10,
     minWidth: 18,
@@ -430,6 +436,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 4,
+    borderWidth: 1.5,
+    borderColor: '#FFFFFF',
   },
   badgeText: { color: 'white', fontSize: 9, fontWeight: '900' },
   // More sheet

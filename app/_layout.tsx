@@ -5,6 +5,7 @@ import { AuthProvider, useAuth } from '@/context/AuthContext';
 import { SocketProvider } from '@/context/SocketContext';
 import { ThemeProvider } from '@/context/ThemeContext';
 import { usePushNotifications } from '@/hooks/usePushNotifications';
+import { useNotificationBadge } from '@/hooks/useNotificationBadge';
 import '../global.css';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -33,6 +34,7 @@ const queryClient = new QueryClient({
 function RootLayout() {
   const { session, isLoading } = useAuth();
   usePushNotifications();
+  useNotificationBadge();
   const [fontsLoaded] = useFonts({
     Cabinet: require('../assets/fonts/CabinetGrotesk-Variable.ttf'),
     'Cabinet-Medium': require('../assets/fonts/CabinetGrotesk-Medium.ttf'),

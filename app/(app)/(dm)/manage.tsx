@@ -4,7 +4,6 @@ import {
   Text,
   ScrollView,
   Pressable,
-  Image,
   StatusBar,
   Alert,
   Modal,
@@ -16,6 +15,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import { CachedImage as Image } from '@/components/ui/CachedImage';
 import {
   format,
   startOfMonth,

@@ -9,11 +9,11 @@ import {
     KeyboardAvoidingView,
     Platform,
     StyleSheet,
-    Image,
 } from 'react-native';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { Ionicons } from '@expo/vector-icons';
 import { format } from 'date-fns';
+import { CachedImage as Image } from '@/components/ui/CachedImage';
 import { Student } from '@/types/api';
 import { useTheme } from '@/context/ThemeContext';
 
@@ -41,6 +41,12 @@ const DAYS_OF_WEEK = [
     { value: 5, label: 'Fri' },
     { value: 6, label: 'Sat' },
 ];
+
+const WEEKDAYS = [1, 2, 3, 4, 5];
+const EVERYDAY = [0, 1, 2, 3, 4, 5, 6];
+
+const isSameDays = (a: number[], b: number[]) =>
+    a.length === b.length && a.every((d) => b.includes(d));
 
 interface PermissionFormProps {
     showPermissionForm: boolean;
@@ -91,6 +97,16 @@ export default function PermissionForm({
             scheduleDays: prev.scheduleDays.includes(day)
                 ? prev.scheduleDays.filter((d) => d !== day)
                 : [...prev.scheduleDays, day].sort(),
+        }));
+    }, []);
+
+    // Apply or clear a preset (Mon-Fri / Everyday)
+    const togglePreset = useCallback((preset: number[]) => {
+        setPermissionForm((prev) => ({
+            ...prev,
+            scheduleDays: isSameDays(prev.scheduleDays, preset)
+                ? []
+                : [...preset].sort(),
         }));
     }, []);
 
@@ -388,6 +404,32 @@ export default function PermissionForm({
                             {permissionForm.type === 'Recurring' && (
                                 <View className="mb-6">
                                     <Label text="Days of Week" required color={palette.textMuted} />
+                                    <View className="flex-row flex-wrap gap-2 mb-2">
+                                        <Pressable
+                                            onPress={() => togglePreset(WEEKDAYS)}
+                                            className="px-4 py-3 rounded-xl"
+                                            style={{ backgroundColor: isSameDays(permissionForm.scheduleDays, WEEKDAYS) ? palette.primary : palette.cardSoft }}
+                                        >
+                                            <Text
+                                                className="font-n-bold text-sm"
+                                                style={{ color: isSameDays(permissionForm.scheduleDays, WEEKDAYS) ? '#FFFFFF' : palette.textMuted }}
+                                            >
+                                                Mon–Fri
+                                            </Text>
+                                        </Pressable>
+                                        <Pressable
+                                            onPress={() => togglePreset(EVERYDAY)}
+                                            className="px-4 py-3 rounded-xl"
+                                            style={{ backgroundColor: isSameDays(permissionForm.scheduleDays, EVERYDAY) ? palette.primary : palette.cardSoft }}
+                                        >
+                                            <Text
+                                                className="font-n-bold text-sm"
+                                                style={{ color: isSameDays(permissionForm.scheduleDays, EVERYDAY) ? '#FFFFFF' : palette.textMuted }}
+                                            >
+                                                Everyday
+                                            </Text>
+                                        </Pressable>
+                                    </View>
                                     <View className="flex-row flex-wrap gap-2">
                                         {DAYS_OF_WEEK.map((day) => {
                                             const isSelected = permissionForm.scheduleDays.includes(day.value);
@@ -481,37 +523,64 @@ export default function PermissionForm({
                     </View>
                 </View>
 
-                {/* PICKER MODAL */}
+                {/* PICKER — absolutely-positioned bottom sheet overlay.
+                    Rendering it as a Modal nested inside the form Modal is
+                    unreliable (often never presents); rendering it inline in
+                    the sheet flow pushed it off-screen. This keeps it visible
+                    and dismissable without nesting Modals. */}
                 {pickerMode.show && (
-                    <Modal transparent animationType="fade">
+                    <View
+                        style={{
+                            position: 'absolute',
+                            top: 0,
+                            left: 0,
+                            right: 0,
+                            bottom: 0,
+                            justifyContent: 'flex-end',
+                            backgroundColor: 'rgba(0,0,0,0.4)',
+                        }}
+                    >
                         <Pressable
-                            style={styles.pickerOverlay}
+                            style={StyleSheet.absoluteFill}
                             onPress={() => setPickerMode({ ...pickerMode, show: false })}
+                        />
+                        <View
+                            className="rounded-t-3xl overflow-hidden"
+                            style={{
+                                backgroundColor: palette.card,
+                                borderTopWidth: 1,
+                                borderTopColor: palette.border,
+                            }}
                         >
-                            <View style={[styles.pickerContainer, { backgroundColor: palette.card }]}>
-                                {Platform.OS === 'ios' && (
-                                    <View className="flex-row justify-between px-6 py-4 border-b" style={{ borderBottomColor: palette.border }}>
-                                        <Text className="font-n-bold" style={{ color: palette.textMuted }}>Select {pickerMode.type}</Text>
-                                        <Pressable onPress={() => setPickerMode({ ...pickerMode, show: false })}>
-                                            <Text className="font-n-black" style={{ color: palette.primary }}>Done</Text>
-                                        </Pressable>
-                                    </View>
-                                )}
-                                <DateTimePicker
-                                    value={
-                                        pickerMode.field
-                                            ? (permissionForm[pickerMode.field as DateTimeFields] as Date)
-                                            : new Date()
-                                    }
-                                    mode={pickerMode.type}
-                                    display={Platform.OS === 'ios' ? 'spinner' : 'default'}
-                                    is24Hour={false}
-                                    onChange={onPickerChange}
-                                    textColor={isDark ? '#E5E7EB' : '#0F172A'}
-                                />
+                            <View
+                                className="flex-row justify-between items-center px-6 py-4 border-b"
+                                style={{ borderBottomColor: palette.border }}
+                            >
+                                <Text className="font-n-bold" style={{ color: palette.textMuted }}>
+                                    Select {pickerMode.type}
+                                </Text>
+                                <Pressable
+                                    onPress={() => setPickerMode({ ...pickerMode, show: false })}
+                                >
+                                    <Text className="font-n-black" style={{ color: palette.primary }}>
+                                        Done
+                                    </Text>
+                                </Pressable>
                             </View>
-                        </Pressable>
-                    </Modal>
+                            <DateTimePicker
+                                value={
+                                    pickerMode.field
+                                        ? (permissionForm[pickerMode.field as DateTimeFields] as Date)
+                                        : new Date()
+                                }
+                                mode={pickerMode.type}
+                                display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+                                is24Hour={false}
+                                onChange={onPickerChange}
+                                textColor={isDark ? '#E5E7EB' : '#0F172A'}
+                            />
+                        </View>
+                    </View>
                 )}
             </KeyboardAvoidingView>
         </Modal>
@@ -530,17 +599,6 @@ const styles = StyleSheet.create({
         borderTopRightRadius: 40,
         paddingHorizontal: 24,
         maxHeight: '90%',
-    },
-    pickerOverlay: {
-        flex: 1,
-        backgroundColor: 'rgba(0,0,0,0.4)',
-        justifyContent: 'flex-end',
-    },
-    pickerContainer: {
-        backgroundColor: 'white',
-        borderTopLeftRadius: 30,
-        borderTopRightRadius: 30,
-        paddingBottom: Platform.OS === 'ios' ? 40 : 0,
     },
     dropdown: {
         zIndex: 1000,

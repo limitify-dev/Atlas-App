@@ -281,8 +281,8 @@ export interface CreatePermissionRequest {
   permissionType: PermissionType;
   fromDate: string;
   toDate: string;
-  fromTime: string;
-  toTime: string;
+  fromTime?: string;
+  toTime?: string;
   remarks?: string;
   scheduleDays?: number[]; // Days of week for recurring permissions (0=Sun, 1=Mon, etc.)
 }

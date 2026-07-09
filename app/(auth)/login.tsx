@@ -15,6 +15,7 @@ import {
   Linking,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { CachedImage } from '@/components/ui/CachedImage';
 import { useAuth } from '@/context/AuthContext';
 import { useTheme } from '@/context/ThemeContext';
 import { useEffect, useRef, useState, useMemo } from 'react';
@@ -260,7 +261,7 @@ export default function Login() {
                           className="mr-3 h-14 w-14 items-center justify-center overflow-hidden rounded-full"
                           style={{ backgroundColor: isDark ? '#1F2937' : palette.border }}>
                           {account.avatar ? (
-                            <Image
+                            <CachedImage
                               source={{ uri: account.avatar }}
                               className="h-full w-full"
                               resizeMode="cover"
@@ -526,7 +527,7 @@ export default function Login() {
                     className="mr-3 h-12 w-12 items-center justify-center overflow-hidden rounded-full"
                     style={{ backgroundColor: isDark ? '#1F2937' : palette.border }}>
                     {account.avatar ? (
-                      <Image
+                      <CachedImage
                         source={{ uri: account.avatar }}
                         className="h-full w-full"
                         resizeMode="cover"

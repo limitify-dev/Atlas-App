@@ -12,6 +12,7 @@ const Device = (() => {
 
 import Constants from 'expo-constants';
 import { router, usePathname, useGlobalSearchParams } from 'expo-router';
+import { useQueryClient } from '@tanstack/react-query';
 import { chatService } from '@/api/services/chat.service';
 import { useAuth } from '@/context/AuthContext';
 import { announcementsService } from '@/api/services/announcements.service';
@@ -80,6 +81,13 @@ async function registerForPushNotificationsAsync(): Promise<string | null> {
       vibrationPattern: [0, 250, 120, 250],
       lightColor: '#133186',
     });
+
+    await Notifications.setNotificationChannelAsync('permissions', {
+      name: 'Permissions',
+      importance: Notifications.AndroidImportance.HIGH,
+      vibrationPattern: [0, 250, 120, 250],
+      lightColor: '#133186',
+    });
   }
 
   // Get the Expo push token
@@ -97,6 +105,7 @@ async function registerForPushNotificationsAsync(): Promise<string | null> {
 
 export function usePushNotifications() {
   const { session } = useAuth();
+  const queryClient = useQueryClient();
   const notificationListener = useRef<Notifications.EventSubscription | null>(null);
   const responseListener = useRef<Notifications.EventSubscription | null>(null);
   const pathname = usePathname();
@@ -190,8 +199,8 @@ export function usePushNotifications() {
 
     // Listen for notifications received while app is in foreground
     notificationListener.current = Notifications.addNotificationReceivedListener((notification) => {
-      // Notification received while app is open — can update badges, etc.
       console.log('Notification received:', notification.request.content.title);
+      void queryClient.invalidateQueries({ queryKey: ['notifications', 'unread-count'] });
     });
 
     // Listen for user tapping on a notification
@@ -233,6 +242,16 @@ export function usePushNotifications() {
 
       if (data?.type === 'library_missing_invoice') {
         router.push('/(app)/parent/financials' as any);
+      }
+
+      if (
+        (data?.type === 'permission_approved' || data?.type === 'permission_rejected') &&
+        data?.studentId
+      ) {
+        router.push({
+          pathname: '/(app)/parent/academics/student',
+          params: { studentId: String(data.studentId), tab: 'discipline' },
+        } as any);
       }
     });
 
