@@ -5,6 +5,7 @@ import * as SecureStore from 'expo-secure-store';
 import { AppState, AppStateStatus } from 'react-native';
 import { API_CONFIG } from '@/api/config';
 import { useAuth } from './AuthContext';
+import { chatQueryKeys } from '@/api/queryKeys/chat';
 
 interface SocketContextValue {
   socket: Socket | null;
@@ -52,8 +53,19 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
       if (!token) return;
 
       const socket = io(`${API_CONFIG.API_URL}/chat`, {
-        auth: { token },
-        transports: ['websocket'],
+        // Callback form so EVERY (re)connection reads the current token from
+        // storage. The access token expires (~15 min) and is silently rotated
+        // by the API client; with a static `auth: { token }` the socket would
+        // keep presenting the original token and fail auth on the next
+        // reconnect, silently killing chat until an app restart.
+        auth: (cb: (data: { token: string }) => void) => {
+          SecureStore.getItemAsync('userToken').then((current) =>
+            cb({ token: current ?? '' }),
+          );
+        },
+        // Prefer websocket, but fall back to HTTP long-polling on restrictive
+        // networks (corporate proxies, some carriers) so chat still connects.
+        transports: ['websocket', 'polling'],
         reconnection: true,
         reconnectionAttempts: 10,
         reconnectionDelay: 1000,
@@ -71,8 +83,12 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
 
       // Global listeners to keep inbox and unread badges in sync in real time
       const syncInbox = () => {
-        queryClient.invalidateQueries({ queryKey: ['conversations'] });
-        queryClient.invalidateQueries({ queryKey: ['unreadCount'] });
+        queryClient.invalidateQueries({
+          queryKey: chatQueryKeys.conversations(session.user.id),
+        });
+        queryClient.invalidateQueries({
+          queryKey: chatQueryKeys.unreadCount(session.user.id),
+        });
       };
 
       socket.on('conversation_updated', syncInbox);
