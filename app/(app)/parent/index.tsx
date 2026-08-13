@@ -6,6 +6,7 @@ import {
   StatusBar,
   TouchableOpacity,
   StyleSheet,
+  Platform,
   ActivityIndicator,
   Animated,
 } from 'react-native';
@@ -16,19 +17,59 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import * as SecureStore from 'expo-secure-store';
 import { format } from 'date-fns';
 import { useParentChildren } from '@/hooks/useParentChildren';
-import { useQuery, useQueries } from '@tanstack/react-query';
+import { useQuery, useQueries, useQueryClient } from '@tanstack/react-query';
 import { notificationsService } from '@/api/services/notifications.service';
 import { parentService } from '@/api/services/parent.service';
 import { AttendanceService } from '@/api/services/attendance.service';
 import { ConductService } from '@/api/services/conduct.service';
 import { academicsService, AcademicResourceItem } from '@/api/services/academics.service';
-import { eventsService, momentsService, SchoolEventApi, MomentApi } from '@/api/services/events.service';
+import {
+  eventsService,
+  momentsService,
+  SchoolEventApi,
+  MomentApi,
+} from '@/api/services/events.service';
 import { announcementsService, Announcement } from '@/api/services/announcements.service';
+import { htmlToPlainText } from '@/components/ui/RichAnnouncementText';
+import { PollsSection } from '@/components/parent/PollsSection';
 import { useAuth } from '@/context/AuthContext';
 import { useTheme } from '@/context/ThemeContext';
 import { CachedImage as Image } from '@/components/ui/CachedImage';
 
 const NODE_W = 158;
+const TOPBAR_INNER_HEIGHT = 52;
+
+function FloatingTopBarSurface({
+  children,
+  isDark,
+  paddingTop,
+}: {
+  children: React.ReactNode;
+  isDark: boolean;
+  paddingTop: number;
+}) {
+  const base = [styles.topBar, { paddingTop}];
+
+  // Android: expo-blur renders a glowy, uneven blur here, so use a near-solid bar.
+  if (Platform.OS === 'android') {
+    return (
+      <View
+        style={[
+          base,
+          { backgroundColor: isDark ? 'rgba(10,14,24,0.98)' : 'rgba(255,255,255,0.98)' },
+        ]}>
+        {children}
+      </View>
+    );
+  }
+
+  // iOS: the usual translucent frosted blur — no opaque fill so the blur shows through.
+  return (
+    <BlurView intensity={5} tint={isDark ? 'dark' : 'light'} style={base}>
+      {children}
+    </BlurView>
+  );
+}
 
 const CHILD_ACCENTS = ['#005EC4', '#10B981', '#F59E0B', '#8B5CF6', '#EC4899'];
 const TL_COLORS = { exam: '#F59E0B', assignment: '#3B82F6' } as const;
@@ -42,8 +83,6 @@ const ATT: Record<AttKey, { color: string; bg: string; darkBg: string; label: st
   EXCUSED: { color: '#3B82F6', bg: '#EFF6FF', darkBg: '#0c1a3d', label: 'Excused' },
   NONE: { color: '#94A3B8', bg: '#F8FAFC', darkBg: '#1e293b', label: '—' },
 };
-
-
 
 function rateColor(r: number | null) {
   if (r == null) return '#94A3B8';
@@ -68,9 +107,6 @@ function eventWhen(dateStr?: string | null): string {
   }
 }
 
-
-const TOPBAR_INNER_HEIGHT = 52;
-
 const DISMISSED_ATTENTION_KEY = 'dismissedAttentionItems';
 
 /** Load the ids dismissed today; entries from previous days are discarded. */
@@ -89,7 +125,7 @@ async function persistDismissed(ids: string[]) {
   try {
     await SecureStore.setItemAsync(
       DISMISSED_ATTENTION_KEY,
-      JSON.stringify({ date: format(new Date(), 'yyyy-MM-dd'), ids }),
+      JSON.stringify({ date: format(new Date(), 'yyyy-MM-dd'), ids })
     );
   } catch {
     // best effort — worst case the item reappears
@@ -98,10 +134,12 @@ async function persistDismissed(ids: string[]) {
 
 export default function ParentHome() {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const { isDark, palette } = useTheme();
   const { session } = useAuth();
   const insets = useSafeAreaInsets();
   const headerHeight = insets.top + TOPBAR_INNER_HEIGHT;
+  const [manualRefreshing, setManualRefreshing] = useState(false);
 
   const scrollY = useRef(0);
   const barVisible = useRef(true);
@@ -171,32 +209,56 @@ export default function ParentHome() {
 
   const { data: upcomingEventsData } = useQuery({
     queryKey: ['parent', 'upcoming-events'],
-    queryFn: async () => { const r = await eventsService.getUpcomingEvents(6); return r.data ?? []; },
+    queryFn: async () => {
+      const r = await eventsService.getUpcomingEvents(6);
+      return r.data ?? [];
+    },
     staleTime: 5 * 60_000,
   });
 
   const { data: momentsData } = useQuery({
     queryKey: ['parent', 'moments-preview'],
-    queryFn: async () => { const r = await momentsService.getMoments(); return r.data ?? []; },
+    queryFn: async () => {
+      const r = await momentsService.getMoments();
+      return r.data ?? [];
+    },
     staleTime: 5 * 60_000,
   });
 
   const { data: announcementsData } = useQuery({
     queryKey: ['parent', 'announcements-preview'],
-    queryFn: async () => { const r = await announcementsService.getMyAnnouncements({ limit: 5 }); return r.data ?? []; },
+    queryFn: async () => {
+      const r = await announcementsService.getMyAnnouncements({ limit: 5 });
+      return r.data ?? [];
+    },
     refetchInterval: 30_000,
   });
   const activeAnns: Announcement[] = useMemo(
-    () => (Array.isArray(announcementsData) ? announcementsData : []).filter((a: Announcement) => a.status === 'ACTIVE').slice(0, 5),
-    [announcementsData],
+    () =>
+      (Array.isArray(announcementsData) ? announcementsData : [])
+        .filter((a: Announcement) => a.status === 'ACTIVE')
+        .slice(0, 5),
+    [announcementsData]
   );
+
+  // REFRESH HANDLER: Forces a short minimum delay + clears cache for every 'parent'-scoped query
+  const handleRefresh = async () => {
+    setManualRefreshing(true);
+    const timeoutPromise = new Promise((resolve) => setTimeout(resolve, 4000));
+    const resetPromise = queryClient.resetQueries({ queryKey: ['parent'], exact: false });
+    await Promise.all([resetPromise, timeoutPromise]);
+    setManualRefreshing(false);
+  };
 
   const annIdx = useRef(0);
   const annFade = useRef(new Animated.Value(1)).current;
   const [annDisplay, setAnnDisplay] = useState<Announcement | null>(null);
 
   useEffect(() => {
-    if (activeAnns.length === 0) { setAnnDisplay(null); return; }
+    if (activeAnns.length === 0) {
+      setAnnDisplay(null);
+      return;
+    }
     setAnnDisplay(activeAnns[0]);
     annIdx.current = 0;
     if (activeAnns.length === 1) return;
@@ -251,16 +313,18 @@ export default function ParentHome() {
     })),
   });
 
-
   const upcomingEvents = useMemo(() => {
     const now = new Date();
-    return (upcomingEventsData ?? [] as SchoolEventApi[])
+    return (upcomingEventsData ?? ([] as SchoolEventApi[]))
       .filter((e: SchoolEventApi) => new Date(e.eventDate) >= now)
       .slice(0, 5);
   }, [upcomingEventsData]);
 
   const recentMoments = useMemo(
-    () => (momentsData ?? [] as MomentApi[]).filter((m: MomentApi) => m.photoUrls?.length > 0).slice(0, 6),
+    () =>
+      (momentsData ?? ([] as MomentApi[]))
+        .filter((m: MomentApi) => m.photoUrls?.length > 0)
+        .slice(0, 6),
     [momentsData]
   );
 
@@ -362,7 +426,6 @@ export default function ParentHome() {
       .slice(0, 5);
   }, [children, childQueries]);
 
-
   return (
     <View style={{ flex: 1, backgroundColor: palette.background }}>
       <StatusBar
@@ -395,15 +458,19 @@ export default function ParentHome() {
                       ctaUrl: '',
                       publishedAt: annDisplay.publishedAt ?? '',
                     },
-              })
+                  })
             }
             activeOpacity={0.85}>
             <View style={styles.annRibbonIcon}>
               <Ionicons name="megaphone-outline" size={14} color="rgba(255,255,255,0.7)" />
             </View>
             <Animated.View style={{ flex: 1, opacity: annFade }}>
-              <Text style={styles.annRibbonTitle} numberOfLines={1}>{annDisplay.title}</Text>
-              <Text style={styles.annRibbonSub} numberOfLines={1}>{annDisplay.content}</Text>
+              <Text style={styles.annRibbonTitle} numberOfLines={1}>
+                {annDisplay.title}
+              </Text>
+              <Text style={styles.annRibbonSub} numberOfLines={1}>
+                {htmlToPlainText(annDisplay.content)}
+              </Text>
             </Animated.View>
             {activeAnns.length > 1 ? (
               <View style={{ flexDirection: 'row', gap: 4, alignItems: 'center' }}>
@@ -563,14 +630,37 @@ export default function ParentHome() {
         <View style={styles.section}>
           <View style={[styles.quickRow]}>
             {[
-              { icon: 'chatbubble-outline', label: 'Message', color: '#005EC4', route: '/(app)/parent/communication' },
-              { icon: 'wallet-outline', label: 'Finances', color: '#10B981', route: '/(app)/parent/financials' },
-              { icon: 'school-outline', label: 'Grades', color: '#F59E0B', route: '/(app)/parent/academics' },
-              { icon: 'calendar-outline', label: 'Events', color: '#8B5CF6', route: '/(app)/parent/events' },
+              {
+                icon: 'chatbubble-outline',
+                label: 'Message',
+                color: '#005EC4',
+                route: '/(app)/parent/communication',
+              },
+              {
+                icon: 'wallet-outline',
+                label: 'Finances',
+                color: '#10B981',
+                route: '/(app)/parent/financials',
+              },
+              {
+                icon: 'school-outline',
+                label: 'Grades',
+                color: '#F59E0B',
+                route: '/(app)/parent/academics',
+              },
+              {
+                icon: 'calendar-outline',
+                label: 'Events',
+                color: '#8B5CF6',
+                route: '/(app)/parent/events',
+              },
             ].map((a) => (
               <TouchableOpacity
                 key={a.label}
-                style={[styles.quickItem, { backgroundColor: isDark ? a.color + '18' : a.color + '10' }]}
+                style={[
+                  styles.quickItem,
+                  { backgroundColor: isDark ? a.color + '18' : a.color + '10' },
+                ]}
                 onPress={() => router.push(a.route as any)}
                 activeOpacity={0.72}>
                 <View style={[styles.quickIcon, { backgroundColor: a.color + '20' }]}>
@@ -582,10 +672,15 @@ export default function ParentHome() {
           </View>
         </View>
 
+        {/* ── Polls ── */}
+        <PollsSection />
+
         {/* ── Upcoming Academics ── */}
         <View style={{ marginTop: 24 }}>
           <View style={[styles.sectionHeader, { paddingHorizontal: 20 }]}>
-            <Text style={[styles.sectionLabel, { color: palette.textMuted }]}>Upcoming Academics</Text>
+            <Text style={[styles.sectionLabel, { color: palette.textMuted }]}>
+              Upcoming Academics
+            </Text>
             <TouchableOpacity onPress={() => router.push('/(app)/parent/academics' as any)}>
               <Text style={styles.seeAll}>View all</Text>
             </TouchableOpacity>
@@ -600,7 +695,12 @@ export default function ParentHome() {
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
-              contentContainerStyle={{ paddingLeft: 20, paddingRight: 8, paddingTop: 4, paddingBottom: 8 }}>
+              contentContainerStyle={{
+                paddingLeft: 20,
+                paddingRight: 8,
+                paddingTop: 4,
+                paddingBottom: 8,
+              }}>
               <View style={{ flexDirection: 'row' }}>
                 {timelineItems.map((item, i) => {
                   const isFirst = i === 0;
@@ -616,22 +716,76 @@ export default function ParentHome() {
                       style={{ width: NODE_W }}
                       activeOpacity={0.78}
                       onPress={() => router.push('/(app)/parent/academics' as any)}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', height: 22, marginBottom: 10 }}>
-                        <View style={[styles.tlLine, { flex: 1, backgroundColor: lineC, opacity: isFirst ? 0 : 1 }]} />
-                        <View style={[styles.tlDot, { width: dotSize, height: dotSize, borderRadius: dotSize / 2, backgroundColor: dotColor, ...(isFirst && { shadowColor: color, shadowOpacity: 0.45, shadowRadius: 6, shadowOffset: { width: 0, height: 0 }, elevation: 4 }) }]} />
-                        <View style={[styles.tlLine, { flex: 1, backgroundColor: lineC, opacity: isLast ? 0 : 1 }]} />
+                      <View
+                        style={{
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          height: 22,
+                          marginBottom: 10,
+                        }}>
+                        <View
+                          style={[
+                            styles.tlLine,
+                            { flex: 1, backgroundColor: lineC, opacity: isFirst ? 0 : 1 },
+                          ]}
+                        />
+                        <View
+                          style={[
+                            styles.tlDot,
+                            {
+                              width: dotSize,
+                              height: dotSize,
+                              borderRadius: dotSize / 2,
+                              backgroundColor: dotColor,
+                              ...(isFirst && {
+                                shadowColor: color,
+                                shadowOpacity: 0.45,
+                                shadowRadius: 6,
+                                shadowOffset: { width: 0, height: 0 },
+                                elevation: 4,
+                              }),
+                            },
+                          ]}
+                        />
+                        <View
+                          style={[
+                            styles.tlLine,
+                            { flex: 1, backgroundColor: lineC, opacity: isLast ? 0 : 1 },
+                          ]}
+                        />
                       </View>
-                      <View style={[styles.tlCard, { backgroundColor: isFirst ? (isDark ? color + '18' : color + '0C') : palette.card, borderColor: isFirst ? color + '40' : palette.border, marginRight: isLast ? 0 : 4 }]}>
+                      <View
+                        style={[
+                          styles.tlCard,
+                          {
+                            backgroundColor: isFirst
+                              ? isDark
+                                ? color + '18'
+                                : color + '0C'
+                              : palette.card,
+                            borderColor: isFirst ? color + '40' : palette.border,
+                            marginRight: isLast ? 0 : 4,
+                          },
+                        ]}>
                         <View style={styles.tlCardTop}>
                           <View style={[styles.tlIconWrap, { backgroundColor: color + '18' }]}>
                             <Ionicons name={icon} size={12} color={color} />
                           </View>
-                          <Text style={[styles.tlWhen, { color: isFirst ? color : palette.textMuted }]}>{item.when}</Text>
+                          <Text
+                            style={[styles.tlWhen, { color: isFirst ? color : palette.textMuted }]}>
+                            {item.when}
+                          </Text>
                         </View>
-                        <Text style={[styles.tlTitle, { color: palette.text }]} numberOfLines={2}>{item.title}</Text>
+                        <Text style={[styles.tlTitle, { color: palette.text }]} numberOfLines={2}>
+                          {item.title}
+                        </Text>
                         <View style={styles.tlChildRow}>
                           <View style={[styles.tlChildDot, { backgroundColor: item.accent }]} />
-                          <Text style={[styles.tlChildName, { color: palette.textMuted }]} numberOfLines={1}>{item.childName}</Text>
+                          <Text
+                            style={[styles.tlChildName, { color: palette.textMuted }]}
+                            numberOfLines={1}>
+                            {item.childName}
+                          </Text>
                         </View>
                       </View>
                     </TouchableOpacity>
@@ -651,26 +805,47 @@ export default function ParentHome() {
             </TouchableOpacity>
           </View>
           {upcomingEvents.length > 0 ? (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 20, gap: 12 }}>
-              {upcomingEvents.map((ev:any) => {
-                const CAT_COLORS: Record<string, string> = { Academic: '#3B82F6', Sports: '#10B981', Cultural: '#8B5CF6', Admin: '#F59E0B' };
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ paddingHorizontal: 20, gap: 12 }}>
+              {upcomingEvents.map((ev: any) => {
+                const CAT_COLORS: Record<string, string> = {
+                  Academic: '#3B82F6',
+                  Sports: '#10B981',
+                  Cultural: '#8B5CF6',
+                  Admin: '#F59E0B',
+                };
                 const color = CAT_COLORS[ev.category] ?? '#64748B';
                 return (
                   <TouchableOpacity
                     key={ev.id}
-                    style={[styles.evCard, { backgroundColor: palette.card, borderColor: palette.border }]}
+                    style={[
+                      styles.evCard,
+                      { backgroundColor: palette.card, borderColor: palette.border },
+                    ]}
                     onPress={() => router.push('/(app)/parent/events' as any)}
                     activeOpacity={0.75}>
                     <View style={[styles.evDateBox, { backgroundColor: color + '18' }]}>
-                      <Text style={[styles.evMonth, { color }]}>{format(new Date(ev.eventDate), 'MMM').toUpperCase()}</Text>
-                      <Text style={[styles.evDay, { color }]}>{format(new Date(ev.eventDate), 'd')}</Text>
+                      <Text style={[styles.evMonth, { color }]}>
+                        {format(new Date(ev.eventDate), 'MMM').toUpperCase()}
+                      </Text>
+                      <Text style={[styles.evDay, { color }]}>
+                        {format(new Date(ev.eventDate), 'd')}
+                      </Text>
                     </View>
                     <View style={{ flex: 1 }}>
-                      <Text style={[styles.evTitle, { color: palette.text }]} numberOfLines={2}>{ev.title}</Text>
+                      <Text style={[styles.evTitle, { color: palette.text }]} numberOfLines={2}>
+                        {ev.title}
+                      </Text>
                       {ev.location && (
                         <View style={styles.evLocRow}>
                           <Ionicons name="location-outline" size={11} color={palette.textMuted} />
-                          <Text style={[styles.evLoc, { color: palette.textMuted }]} numberOfLines={1}>{ev.location}</Text>
+                          <Text
+                            style={[styles.evLoc, { color: palette.textMuted }]}
+                            numberOfLines={1}>
+                            {ev.location}
+                          </Text>
                         </View>
                       )}
                       <View style={[styles.evCatBadge, { backgroundColor: color + '18' }]}>
@@ -683,15 +858,25 @@ export default function ParentHome() {
             </ScrollView>
           ) : (
             <TouchableOpacity
-              style={[styles.emptyBanner, { backgroundColor: isDark ? '#1a1f2e' : '#F8FAFF', borderColor: isDark ? '#1e2a40' : '#E0EAFF' }]}
+              style={[
+                styles.emptyBanner,
+                {
+                  backgroundColor: isDark ? '#1a1f2e' : '#F8FAFF',
+                  borderColor: isDark ? '#1e2a40' : '#E0EAFF',
+                },
+              ]}
               onPress={() => router.push('/(app)/parent/events' as any)}
               activeOpacity={0.75}>
               <View style={[styles.emptyBannerIcon, { backgroundColor: '#8B5CF620' }]}>
                 <Ionicons name="calendar-outline" size={22} color="#8B5CF6" />
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={[styles.emptyBannerTitle, { color: palette.text }]}>No upcoming events</Text>
-                <Text style={[styles.emptyBannerSub, { color: palette.textMuted }]}>School events will appear here when scheduled.</Text>
+                <Text style={[styles.emptyBannerTitle, { color: palette.text }]}>
+                  No upcoming events
+                </Text>
+                <Text style={[styles.emptyBannerSub, { color: palette.textMuted }]}>
+                  School events will appear here when scheduled.
+                </Text>
               </View>
               <Ionicons name="chevron-forward" size={14} color={palette.textMuted} />
             </TouchableOpacity>
@@ -707,7 +892,10 @@ export default function ParentHome() {
             </TouchableOpacity>
           </View>
           {recentMoments.length > 0 ? (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 20, gap: 8 }}>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ paddingHorizontal: 20, gap: 8 }}>
               {recentMoments.map((m) => (
                 <TouchableOpacity
                   key={m.id}
@@ -716,36 +904,47 @@ export default function ParentHome() {
                   onPress={() => router.push('/(app)/parent/moments' as any)}>
                   <Image source={{ uri: m.photoUrls[0] }} style={styles.momentImg} />
                   <View style={styles.momentOverlay}>
-                    <Text style={styles.momentLabel} numberOfLines={1}>{m.classLabel || m.title}</Text>
+                    <Text style={styles.momentLabel} numberOfLines={1}>
+                      {m.classLabel || m.title}
+                    </Text>
                   </View>
                 </TouchableOpacity>
               ))}
             </ScrollView>
           ) : (
             <TouchableOpacity
-              style={[styles.emptyBanner, { backgroundColor: isDark ? '#1a1f2e' : '#F8FAFF', borderColor: isDark ? '#1e2a40' : '#E0EAFF' }]}
+              style={[
+                styles.emptyBanner,
+                {
+                  backgroundColor: isDark ? '#1a1f2e' : '#F8FAFF',
+                  borderColor: isDark ? '#1e2a40' : '#E0EAFF',
+                },
+              ]}
               onPress={() => router.push('/(app)/parent/moments' as any)}
               activeOpacity={0.75}>
               <View style={[styles.emptyBannerIcon, { backgroundColor: '#10B98120' }]}>
                 <Ionicons name="images-outline" size={22} color="#10B981" />
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={[styles.emptyBannerTitle, { color: palette.text }]}>No moments yet</Text>
-                <Text style={[styles.emptyBannerSub, { color: palette.textMuted }]}>Teachers will share class photos and highlights here.</Text>
+                <Text style={[styles.emptyBannerTitle, { color: palette.text }]}>
+                  No moments yet
+                </Text>
+                <Text style={[styles.emptyBannerSub, { color: palette.textMuted }]}>
+                  Teachers will share class photos and highlights here.
+                </Text>
               </View>
               <Ionicons name="chevron-forward" size={14} color={palette.textMuted} />
             </TouchableOpacity>
           )}
         </View>
-
       </ScrollView>
 
       <Animated.View
         style={[styles.topBarWrapper, { transform: [{ translateY: topBarTranslate }] }]}>
-        <BlurView
-          intensity={5}
-          tint={isDark ? 'dark' : 'light'}
-          style={[styles.topBar, { paddingTop: insets.top }]}>
+        <FloatingTopBarSurface
+          isDark={isDark}
+          paddingTop={insets.top}
+          >
           <TouchableOpacity
             onPress={() => router.push('/(app)/parent/profile' as any)}
             activeOpacity={0.8}>
@@ -760,23 +959,38 @@ export default function ParentHome() {
             </View>
           </TouchableOpacity>
 
-          <Text
-            className="font-cabinet-bold text-4xl"
-            style={{ color: palette.text, flex: 1, textAlign: 'center', letterSpacing: -1 }}>
-            Atlas
-          </Text>
+          <View style={[styles.topBarTitleWrap, { paddingTop: insets.top }]} pointerEvents="none">
+            <Text
+              className="font-cabinet-bold text-4xl"
+              style={{ color: palette.text, letterSpacing: -0.8 }}>
+              Atlas
+            </Text>
+          </View>
 
-          <TouchableOpacity
-            style={styles.bellBtn}
-            onPress={() => router.push('/(app)/parent/notifications' as any)}>
-            <Ionicons name="notifications-outline" size={21} color={palette.text} />
-            {unreadCount > 0 && (
-              <View style={styles.badge}>
-                <Text style={styles.badgeText}>{unreadCount > 9 ? '9+' : unreadCount}</Text>
-              </View>
-            )}
-          </TouchableOpacity>
-        </BlurView>
+          <View className="flex-row items-center" style={{ gap: 2 }}>
+            <TouchableOpacity
+              style={styles.bellBtn}
+              onPress={handleRefresh}
+              disabled={manualRefreshing}>
+              {manualRefreshing ? (
+                <ActivityIndicator size="small" color={palette.primary} />
+              ) : (
+                <Ionicons name="refresh" size={20} color={palette.text} />
+              )}
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.bellBtn}
+              onPress={() => router.push('/(app)/parent/notifications' as any)}>
+              <Ionicons name="notifications-outline" size={21} color={palette.text} />
+              {unreadCount > 0 && (
+                <View style={styles.badge}>
+                  <Text style={styles.badgeText}>{unreadCount > 9 ? '9+' : unreadCount}</Text>
+                </View>
+              )}
+            </TouchableOpacity>
+          </View>
+        </FloatingTopBarSurface>
       </Animated.View>
     </View>
   );
@@ -794,8 +1008,19 @@ const styles = StyleSheet.create({
   topBar: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
     paddingHorizontal: 20,
     paddingBottom: 10,
+  },
+  topBarTitleWrap: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    paddingBottom: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   userAvatar: {
     width: 35,
@@ -837,14 +1062,13 @@ const styles = StyleSheet.create({
   },
   sectionLabel: {
     fontSize: 11,
-    fontWeight: '700',
     fontFamily: 'MontserratBlack',
     letterSpacing: 0.7,
     textTransform: 'uppercase',
   },
-  seeAll: { fontSize: 12, fontWeight: '600', color: '#005EC4', fontFamily: 'Nunito' },
+  seeAll: { fontSize: 12, color: '#005EC4', fontFamily: 'NunitoSemiBold' },
   card: { borderRadius: 16, borderWidth: 1, overflow: 'hidden' },
-  emptyInCard: { fontSize: 13, fontWeight: '500', padding: 16, fontFamily: 'Nunito' },
+  emptyInCard: { fontSize: 13, padding: 16, fontFamily: 'NunitoMedium' },
   alertCard: { borderRadius: 10, borderWidth: 1, overflow: 'hidden' },
   alertRow: {
     flexDirection: 'row',
@@ -889,7 +1113,7 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   statusDot: { width: 5, height: 5, borderRadius: 3 },
-  statusText: { fontSize: 11, fontWeight: '700', fontFamily: 'Nunito' },
+  statusText: { fontSize: 11, fontFamily: 'NunitoBold' },
   annRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -897,9 +1121,9 @@ const styles = StyleSheet.create({
     paddingVertical: 13,
   },
   annDot: { width: 7, height: 7, borderRadius: 4, flexShrink: 0 },
-  annTitle: { fontSize: 13, fontWeight: '700', fontFamily: 'NunitoBold' },
-  annPreview: { fontSize: 12, fontWeight: '400', marginTop: 1, fontFamily: 'Nunito' },
-  annTime: { fontSize: 11, fontWeight: '500', flexShrink: 0, fontFamily: 'MontserratBlack' },
+  annTitle: { fontSize: 13, fontFamily: 'NunitoBold' },
+  annPreview: { fontSize: 12, marginTop: 1, fontFamily: 'Nunito' },
+  annTime: { fontSize: 11, flexShrink: 0, fontFamily: 'MontserratBlack' },
   tlLine: { height: 1.5 },
   tlDot: { alignItems: 'center', justifyContent: 'center' },
   tlCard: {
@@ -919,60 +1143,130 @@ const styles = StyleSheet.create({
   },
   tlWhen: {
     fontSize: 10,
-    fontWeight: '700',
     letterSpacing: 0.4,
     textTransform: 'uppercase',
     fontFamily: 'NunitoBold',
   },
   tlTitle: {
     fontSize: 12,
-    fontWeight: '700',
     lineHeight: 16,
     marginBottom: 6,
-    fontFamily: 'Nunito',
+    fontFamily: 'NunitoBold',
   },
   tlChildRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   tlChildDot: { width: 5, height: 5, borderRadius: 3 },
-  tlChildName: { fontSize: 11, fontWeight: '500', fontFamily: 'Nunito' },
+  tlChildName: { fontSize: 11, fontFamily: 'NunitoMedium' },
   timelineEmpty: { paddingVertical: 14 },
 
   // ── Quick Actions ──
   quickRow: { flexDirection: 'row', paddingHorizontal: 20, gap: 10 },
   quickItem: { flex: 1, alignItems: 'center', paddingVertical: 14, borderRadius: 14, gap: 8 },
-  quickIcon: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
-  quickLabel: { fontSize: 11, fontWeight: '600', fontFamily: 'Nunito', textAlign: 'center' },
+  quickIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  quickLabel: { fontSize: 11, fontFamily: 'NunitoSemiBold', textAlign: 'center' },
 
   // ── All-quiet card ──
-  quietCard: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderRadius: 14, borderWidth: 1 },
-  quietTitle: { fontSize: 14, fontWeight: '700', fontFamily: 'Nunito' },
+  quietCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    padding: 14,
+    borderRadius: 14,
+    borderWidth: 1,
+  },
+  quietTitle: { fontSize: 14, fontFamily: 'NunitoBold' },
   quietSub: { fontSize: 12, fontFamily: 'Nunito', marginTop: 2 },
 
   // ── Events strip ──
-  evCard: { width: 200, flexDirection: 'row', gap: 12, padding: 12, borderRadius: 14, borderWidth: 1 },
-  evDateBox: { width: 44, height: 52, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
-  evMonth: { fontSize: 9, fontWeight: '700', fontFamily: 'Nunito', letterSpacing: 0.5 },
-  evDay: { fontSize: 22, fontWeight: '800', fontFamily: 'Nunito', lineHeight: 26 },
-  evTitle: { fontSize: 13, fontWeight: '700', fontFamily: 'Nunito', flex: 1 },
+  evCard: {
+    width: 200,
+    flexDirection: 'row',
+    gap: 12,
+    padding: 12,
+    borderRadius: 14,
+    borderWidth: 1,
+  },
+  evDateBox: {
+    width: 44,
+    height: 52,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  evMonth: { fontSize: 9, fontFamily: 'NunitoBold', letterSpacing: 0.5 },
+  evDay: { fontSize: 22, fontFamily: 'NunitoExtraBold', lineHeight: 26 },
+  evTitle: { fontSize: 13, fontFamily: 'NunitoBold', flex: 1 },
   evLocRow: { flexDirection: 'row', alignItems: 'center', gap: 3, marginTop: 4 },
   evLoc: { fontSize: 11, fontFamily: 'Nunito', flex: 1 },
-  evCatBadge: { alignSelf: 'flex-start', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 20, marginTop: 6 },
-  evCatText: { fontSize: 10, fontWeight: '700', fontFamily: 'Nunito' },
+  evCatBadge: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 20,
+    marginTop: 6,
+  },
+  evCatText: { fontSize: 10, fontFamily: 'NunitoBold' },
 
   // ── Moments strip ──
   momentThumb: { width: 110, height: 110, borderRadius: 14, overflow: 'hidden' },
   momentImg: { width: '100%', height: '100%' },
-  momentOverlay: { position: 'absolute', bottom: 0, left: 0, right: 0, backgroundColor: 'rgba(0,0,0,0.45)', paddingHorizontal: 6, paddingVertical: 4 },
-  momentLabel: { color: '#fff', fontSize: 10, fontWeight: '600', fontFamily: 'Nunito' },
+  momentOverlay: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    paddingHorizontal: 6,
+    paddingVertical: 4,
+  },
+  momentLabel: { color: '#fff', fontSize: 10, fontFamily: 'NunitoSemiBold' },
 
   // ── Empty banners ──
-  emptyBanner: { flexDirection: 'row', alignItems: 'center', gap: 12, marginHorizontal: 20, padding: 14, borderRadius: 14, borderWidth: 1 },
-  emptyBannerIcon: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
-  emptyBannerTitle: { fontSize: 13, fontWeight: '700', fontFamily: 'Nunito' },
+  emptyBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    marginHorizontal: 20,
+    padding: 14,
+    borderRadius: 14,
+    borderWidth: 1,
+  },
+  emptyBannerIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  emptyBannerTitle: { fontSize: 13, fontFamily: 'NunitoBold' },
   emptyBannerSub: { fontSize: 11, fontFamily: 'Nunito', marginTop: 2 },
 
   // ── Announcement ribbon ──
-  annRibbon: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingVertical: 12 },
-  annRibbonIcon: { width: 28, height: 28, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.12)', alignItems: 'center', justifyContent: 'center' },
-  annRibbonTitle: { fontSize: 13, fontFamily: 'NunitoSans_700Bold', color: '#fff', letterSpacing: 0.1 },
-  annRibbonSub: { fontSize: 11, fontFamily: 'NunitoSans_400Regular', color: 'rgba(255,255,255,0.6)', marginTop: 1 },
+  annRibbon: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+  },
+  annRibbonIcon: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: 'rgba(255,255,255,0.12)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  annRibbonTitle: { fontSize: 13, fontFamily: 'NunitoBold', color: '#fff', letterSpacing: 0.1 },
+  annRibbonSub: {
+    fontSize: 11,
+    fontFamily: 'Nunito',
+    color: 'rgba(255,255,255,0.6)',
+    marginTop: 1,
+  },
 });

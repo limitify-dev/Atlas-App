@@ -49,6 +49,19 @@ const STORAGE_KEYS = {
 };
 
 /**
+ * Endpoints where a 401 means the submitted credentials (or refresh token)
+ * were rejected — NOT that the caller's access token expired. Running the
+ * token-refresh retry here is wrong: the user isn't signed in, so there's no
+ * refresh token, and refresh would throw "No refresh token available",
+ * masking the real error (e.g. "Invalid credentials"). Let those 401s surface.
+ */
+const NO_REFRESH_ON_401 = [
+  '/auth/login',
+  '/auth/change-default-password',
+  '/auth/refresh',
+];
+
+/**
  * API Client class
  */
 class ApiClient {
@@ -59,10 +72,22 @@ class ApiClient {
     resolve: (value: any) => void;
     reject: (reason: any) => void;
   }> = [];
+  private unauthorizedListeners: Array<() => void> = [];
 
   constructor() {
     this.baseURL = API_CONFIG.API_URL;
     this.timeout = API_CONFIG.TIMEOUT;
+  }
+
+  /**
+   * Subscribe to forced sign-outs (e.g. AuthContext clearing its React
+   * state to match storage). Returns an unsubscribe function.
+   */
+  onUnauthorized(listener: () => void): () => void {
+    this.unauthorizedListeners.push(listener);
+    return () => {
+      this.unauthorizedListeners = this.unauthorizedListeners.filter((l) => l !== listener);
+    };
   }
 
   /**
@@ -203,6 +228,11 @@ class ApiClient {
       SecureStore.deleteItemAsync(STORAGE_KEYS.SESSION),
     ]);
 
+    // Let AuthContext (and anything else listening) clear its own React
+    // state so it matches storage — otherwise `session` stays stale/truthy
+    // until the user manually signs in again.
+    this.unauthorizedListeners.forEach((listener) => listener());
+
     router.replace('/(auth)/login');
   }
 
@@ -299,7 +329,8 @@ class ApiClient {
       clearTimeout(timeoutId);
 
       // Handle 401 Unauthorized
-      if (response.status === 401 && !_retry) {
+      const skipRefresh = NO_REFRESH_ON_401.some((p) => endpoint.startsWith(p));
+      if (response.status === 401 && !_retry && !skipRefresh) {
         // If already refreshing, queue this request
         if (this.isRefreshing) {
           return new Promise<ApiResponse<T>>((resolve, reject) => {
@@ -343,8 +374,15 @@ class ApiClient {
           this.processQueue(refreshError as ApiError, null);
           this.isRefreshing = false;
 
-          // If refresh failed, handle unauthorized
-          await this.handleUnauthorized();
+          // Only force a full sign-out when the refresh token itself was
+          // rejected by the server (401/403). A network error, timeout, or
+          // a transient 5xx from the API should not wipe an otherwise-valid
+          // session — the user would be logged out over a momentary blip.
+          const status = (refreshError as ApiError)?.status;
+          if (status === 401 || status === 403) {
+            await this.handleUnauthorized();
+          }
+
           throw refreshError;
         }
       }

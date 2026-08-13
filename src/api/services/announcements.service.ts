@@ -58,4 +58,18 @@ export const announcementsService = {
   async markAsRead(id: string) {
     return apiClient.patch(`${API_ENDPOINTS.announcements.base}/${id}/read`);
   },
+
+  async createAnnouncement(dto: {
+    title: string;
+    content: string;
+    audience?: 'ALL' | 'PARENTS' | 'STAFF' | 'STUDENTS';
+    priority?: string;
+    isPinned?: boolean;
+    expiresAt?: string;
+    ctaLabel?: string;
+    ctaType?: string;
+    ctaUrl?: string;
+  }) {
+    return apiClient.post<Announcement>(API_ENDPOINTS.announcements.base, dto);
+  },
 };

@@ -1,0 +1,211 @@
+import React, { useCallback } from 'react';
+import {
+  View,
+  Text,
+  ScrollView,
+  TouchableOpacity,
+  StatusBar,
+  Linking,
+  StyleSheet,
+  Dimensions,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
+import { useTheme } from '@/context/ThemeContext';
+import RichAnnouncementText from '@/components/ui/RichAnnouncementText';
+
+const { width } = Dimensions.get('window');
+
+function ctaTypeLabel(type?: string | null) {
+  if (!type) return 'View';
+  if (type === 'BOOK_SESSION') return 'Book Session';
+  if (type === 'CHAT_TEACHER') return 'Talk to Teacher';
+  if (type === 'CONSULTATION_DAY' || type === 'ACADEMICS_CONSULTATION') return 'View Time Slots';
+  if (type === 'OPEN_URL') return 'Learn More';
+  return 'View';
+}
+
+function formatDistanceSafe(dateStr?: string | null) {
+  if (!dateStr) return '';
+  const date = new Date(dateStr);
+  const diffMs = Date.now() - date.getTime();
+  const diffHours = Math.floor(diffMs / (1000 * 60 * 60));
+  if (diffHours < 1) return 'Just now';
+  if (diffHours < 24) return `${diffHours}h ago`;
+  const diffDays = Math.floor(diffHours / 24);
+  return diffDays < 7
+    ? `${diffDays}d ago`
+    : date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+export default function StaffAnnouncementDetail() {
+  const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const { palette } = useTheme();
+  const params = useLocalSearchParams<{
+    id: string;
+    title: string;
+    content: string;
+    imageUrl: string;
+    ctaLabel: string;
+    ctaType: string;
+    ctaUrl: string;
+    publishedAt: string;
+  }>();
+
+  const handleCtaPress = useCallback(async () => {
+    // A URL CTA always wins — open it directly.
+    if ((params.ctaType === 'OPEN_URL' || params.ctaUrl) && params.ctaUrl) {
+      const canOpen = await Linking.canOpenURL(params.ctaUrl);
+      if (canOpen) await Linking.openURL(params.ctaUrl);
+      return;
+    }
+    if (params.ctaType === 'CHAT_TEACHER') {
+      router.push('/(staff-modal)/contacts' as any);
+      return;
+    }
+    // Parent-oriented CTAs (booking / consultation) have no staff destination —
+    // route to the staff communication hub as a sensible default.
+    router.replace('/(app)/(staff-academics)/communication' as any);
+  }, [params.ctaType, params.ctaUrl, router]);
+
+  const hasCta = !!(params.ctaLabel || params.ctaType);
+
+  return (
+    <View style={[styles.root, { backgroundColor: palette.background }]}>
+      <StatusBar barStyle="light-content" />
+
+      {/* ── Ribbon header — full bleed, no rounded edges ── */}
+      <View style={[styles.ribbon, { paddingTop: insets.top }]}>
+        {/* Back row */}
+        <View style={styles.ribbonNav}>
+          <TouchableOpacity onPress={() => router.back()} hitSlop={12} style={styles.backBtn}>
+            <Ionicons name="arrow-back" size={22} color="#fff" />
+          </TouchableOpacity>
+          {params.publishedAt ? (
+            <Text style={styles.ribbonTime}>{formatDistanceSafe(params.publishedAt)}</Text>
+          ) : null}
+        </View>
+
+        {/* Title — left-aligned, generous size */}
+        <Text style={styles.ribbonTitle} numberOfLines={4}>
+          {params.title || 'Announcement'}
+        </Text>
+
+        {/* Megaphone accent strip at bottom of ribbon */}
+        <View style={styles.ribbonAccent}>
+          <Ionicons name="megaphone-outline" size={13} color="rgba(255,255,255,0.6)" />
+          <Text style={styles.ribbonAccentText}>School Announcement</Text>
+        </View>
+      </View>
+
+      {/* ── Body ── */}
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={{ paddingBottom: hasCta ? 80 : insets.bottom + 24 }}
+        showsVerticalScrollIndicator={false}>
+        <View style={styles.bodyWrap}>
+          <RichAnnouncementText html={params.content || ''} color={palette.text} />
+        </View>
+      </ScrollView>
+
+      {/* ── CTA ── */}
+      {hasCta && (
+        <View
+          style={[
+            styles.ctaBar,
+            {
+              backgroundColor: palette.background,
+              borderTopColor: palette.border,
+              paddingBottom: Math.max(insets.bottom, 16),
+            },
+          ]}>
+          <TouchableOpacity style={styles.ctaBtn} activeOpacity={0.85} onPress={handleCtaPress}>
+            <Text style={styles.ctaBtnText}>{params.ctaLabel || ctaTypeLabel(params.ctaType)}</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+    </View>
+  );
+}
+
+const RIBBON_COLOR = '#005EC4';
+
+const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+  },
+  ribbon: {
+    width,
+    backgroundColor: RIBBON_COLOR,
+    paddingHorizontal: 20,
+    paddingBottom: 24,
+  },
+  ribbonNav: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: 12,
+    paddingBottom: 16,
+  },
+  backBtn: {
+    width: 36,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  ribbonTime: {
+    fontFamily: 'Nunito',
+    fontSize: 12,
+    color: 'rgba(255,255,255,0.6)',
+  },
+  ribbonTitle: {
+    fontFamily: 'NunitoBlack',
+    fontSize: 26,
+    lineHeight: 32,
+    color: '#fff',
+    letterSpacing: -0.3,
+  },
+  ribbonAccent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 14,
+  },
+  ribbonAccentText: {
+    fontFamily: 'NunitoBold',
+    fontSize: 11,
+    color: 'rgba(255,255,255,0.55)',
+    letterSpacing: 0.5,
+    textTransform: 'uppercase',
+  },
+  scroll: {
+    flex: 1,
+  },
+  bodyWrap: {
+    paddingHorizontal: 20,
+    paddingTop: 24,
+  },
+  ctaBar: {
+    paddingHorizontal: 20,
+    paddingTop: 12,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+  },
+  ctaBtn: {
+    backgroundColor: RIBBON_COLOR,
+    paddingVertical: 15,
+    alignItems: 'center',
+  },
+  ctaBtnText: {
+    fontFamily: 'NunitoBold',
+    fontSize: 14,
+    color: '#fff',
+    textTransform: 'uppercase',
+    letterSpacing: 1,
+  },
+});

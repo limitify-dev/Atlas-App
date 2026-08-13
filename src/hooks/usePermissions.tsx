@@ -1,9 +1,5 @@
 import { PermissionService } from '@/api/services/permissions.service';
-import {
-  QueryPermissionsParams,
-  CreatePermissionRequest,
-  UpdatePermissionStatusRequest,
-} from '@/types/api';
+import { QueryPermissionsParams, CreatePermissionRequest } from '@/types/api';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 
 export const usePermissions = (params: QueryPermissionsParams) => {
@@ -35,17 +31,24 @@ export const useCreatePermission = () => {
   });
 };
 
-export const useUpdatePermissionStatus = () => {
+export const useApprovePermission = () => {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: ({
-      id,
-      data,
-    }: {
-      id: string;
-      data: UpdatePermissionStatusRequest;
-    }) => PermissionService.updatePermissionStatus(id, data),
+    mutationFn: ({ id, remarks }: { id: string; remarks?: string }) =>
+      PermissionService.approvePermission(id, remarks),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['permissions'] });
+    },
+  });
+};
+
+export const useRejectPermission = () => {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ id, remarks }: { id: string; remarks?: string }) =>
+      PermissionService.rejectPermission(id, remarks),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['permissions'] });
     },

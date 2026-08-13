@@ -16,70 +16,80 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useTheme } from '@/context/ThemeContext';
+import { FeedbackService } from '@/api/services/feedback.service';
+import type { FeedbackCategory } from '@/types/api';
 
 const { width: SW } = Dimensions.get('window');
 
 /* ─── Types ─────────────────────────────────────────────────── */
-type Category = { id: string; label: string; icon: any; color: string; description: string };
+type Category = { id: FeedbackCategory; label: string; icon: any; color: string; description: string };
 
 const CATEGORIES: Category[] = [
   {
-    id: 'bug',
-    label: 'Bug Report',
+    id: 'BUG',
+    label: 'Bug',
     icon: 'bug-outline',
     color: '#EF4444',
     description: "Something isn't working correctly",
   },
   {
-    id: 'feature',
-    label: 'Feature Request',
+    id: 'SUGGESTION',
+    label: 'Suggestion',
     icon: 'bulb-outline',
     color: '#F59E0B',
     description: "I'd love to see something new",
   },
   {
-    id: 'idea',
-    label: 'Idea',
-    icon: 'sparkles-outline',
+    id: 'COMPLAINT',
+    label: 'Complaint',
+    icon: 'alert-circle-outline',
     color: '#8B5CF6',
-    description: 'A creative suggestion to improve the app',
+    description: "Something isn't working the way it should",
   },
   {
-    id: 'general',
-    label: 'General',
+    id: 'OTHER',
+    label: 'Other',
     icon: 'chatbubble-outline',
     color: '#10B981',
     description: 'Anything else on your mind',
   },
 ];
 
-const RATING_LABELS = ['Poor', 'Fair', 'Good', 'Great', 'Excellent'];
-
 /* ─── Screen ─────────────────────────────────────────────────── */
 export default function FeedbackScreen() {
   const router = useRouter();
   const { palette, isDark } = useTheme();
 
-  const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
-  const [rating, setRating] = useState<number>(0);
+  const [selectedCategory, setSelectedCategory] = useState<FeedbackCategory | null>(null);
   const [text, setText] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitted, setSubmitted] = useState(false);
 
   const checkScale = useRef(new Animated.Value(0)).current;
   const successOpacity = useRef(new Animated.Value(0)).current;
 
-  const canSubmit = !!selectedCategory && text.trim().length > 0;
+  const canSubmit = !!selectedCategory && text.trim().length > 0 && !submitting;
 
-  const handleSubmit = () => {
-    if (!canSubmit) return;
-    setSubmitted(true);
-    checkScale.setValue(0);
-    successOpacity.setValue(0);
-    Animated.sequence([
-      Animated.spring(checkScale, { toValue: 1, friction: 5, tension: 100, useNativeDriver: true }),
-      Animated.delay(300),
-      Animated.timing(successOpacity, { toValue: 1, duration: 250, useNativeDriver: true }),
-    ]).start();
+  const handleSubmit = async () => {
+    if (!canSubmit || !selectedCategory) return;
+    setSubmitting(true);
+    setSubmitError(null);
+    try {
+      await FeedbackService.submitFeedback({ category: selectedCategory, message: text.trim() });
+      setSubmitted(true);
+      checkScale.setValue(0);
+      successOpacity.setValue(0);
+      Animated.sequence([
+        Animated.spring(checkScale, { toValue: 1, friction: 5, tension: 100, useNativeDriver: true }),
+        Animated.delay(300),
+        Animated.timing(successOpacity, { toValue: 1, duration: 250, useNativeDriver: true }),
+      ]).start();
+    } catch {
+      setSubmitError('Could not send your feedback. Please try again.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   if (submitted) {
@@ -184,38 +194,9 @@ export default function FeedbackScreen() {
             </View>
           </View>
 
-          {/* Step 2 — Rating */}
+          {/* Step 2 — Description */}
           <View style={{ gap: 12 }}>
-            <StepLabel
-              number={2}
-              title="How's your experience so far?"
-              palette={palette}
-              optional
-            />
-            <View style={sc.starsRow}>
-              {[1, 2, 3, 4, 5].map((star) => (
-                <TouchableOpacity
-                  key={star}
-                  activeOpacity={0.72}
-                  onPress={() => setRating(star === rating ? 0 : star)}
-                  style={sc.starBtn}>
-                  <Text style={[sc.starEmoji, { opacity: star <= rating ? 1 : 0.25 }]}>
-                    <Ionicons name="star" size={30} color="#FBBF24" />{' '}
-                    {/* Star emoji with Ionicons for better consistency */}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-            {rating > 0 && (
-              <Text style={[sc.ratingLabel, { color: selectedMeta?.color ?? '#005EC4' }]}>
-                {RATING_LABELS[rating - 1]}
-              </Text>
-            )}
-          </View>
-
-          {/* Step 3 — Description */}
-          <View style={{ gap: 12 }}>
-            <StepLabel number={3} title="Tell us more" palette={palette} />
+            <StepLabel number={2} title="Tell us more" palette={palette} />
             <View
               style={[
                 sc.inputWrap,
@@ -229,13 +210,13 @@ export default function FeedbackScreen() {
                 value={text}
                 onChangeText={setText}
                 placeholder={
-                  selectedCategory === 'bug'
+                  selectedCategory === 'BUG'
                     ? 'Describe what happened, what you expected, and how to reproduce it…'
-                    : selectedCategory === 'feature'
+                    : selectedCategory === 'SUGGESTION'
                       ? 'Describe the feature and how it would help you…'
-                      : selectedCategory === 'idea'
-                        ? 'Share your idea — the more detail, the better…'
-                        : 'What\'s on your mind?"'
+                      : selectedCategory === 'COMPLAINT'
+                        ? 'Tell us what went wrong…'
+                        : 'What\'s on your mind?'
                 }
                 placeholderTextColor={palette.textMuted}
                 style={[sc.input, { color: palette.text }]}
@@ -248,9 +229,15 @@ export default function FeedbackScreen() {
           </View>
 
           {/* Submit */}
+          {!!submitError && (
+            <Text style={{ color: '#EF4444', fontSize: 13, fontFamily: 'Nunito', textAlign: 'center' }}>
+              {submitError}
+            </Text>
+          )}
           <TouchableOpacity
             activeOpacity={canSubmit ? 0.85 : 1}
             onPress={handleSubmit}
+            disabled={!canSubmit}
             style={[
               sc.submitBtn,
               { backgroundColor: canSubmit ? '#005EC4' : isDark ? '#1F2937' : '#E2E8F0' },
@@ -261,7 +248,7 @@ export default function FeedbackScreen() {
               color={canSubmit ? 'white' : palette.textMuted}
             />
             <Text style={[sc.submitTxt, { color: canSubmit ? 'white' : palette.textMuted }]}>
-              Send Feedback
+              {submitting ? 'Sending…' : 'Send Feedback'}
             </Text>
           </TouchableOpacity>
 
@@ -305,7 +292,7 @@ const sl = StyleSheet.create({
     justifyContent: 'center',
   },
   num: { color: 'white', fontSize: 11, fontWeight: '800' },
-  title: { fontSize: 15, fontWeight: '500', flex: 1, fontFamily: 'MontserratBlack', opacity: 0.7 },
+  title: { fontSize: 15, flex: 1, fontFamily: 'MontserratBlack', opacity: 0.7 },
   optional: { fontSize: 11, fontWeight: '500' },
 });
 
@@ -317,9 +304,8 @@ const sc = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: 16,
     paddingVertical: 10,
-    borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  headerTitle: { fontSize: 24, fontWeight: '700', letterSpacing: -0.3, fontFamily: 'Cabinet-Bold' },
+  headerTitle: { fontSize: 24, letterSpacing: -0.3, fontFamily: 'Cabinet-Bold' },
   backBtn: {
     width: 36,
     height: 36,
@@ -335,7 +321,7 @@ const sc = StyleSheet.create({
     borderRadius: 20,
     padding: 18,
   },
-  introTitle: { fontSize: 24, fontWeight: '800', letterSpacing: -0.3, fontFamily: 'Cabinet-Bold' },
+  introTitle: { fontSize: 24, letterSpacing: -0.3, fontFamily: 'Cabinet-ExtraBold' },
   introSub: { fontSize: 13, lineHeight: 19, marginTop: 3, fontFamily: 'Nunito' },
 
   categoryGrid: {
@@ -358,7 +344,7 @@ const sc = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  categoryLabel: { fontSize: 14, fontWeight: '700', fontFamily: 'NunitoBold' },
+  categoryLabel: { fontSize: 14, fontFamily: 'NunitoBold' },
   categoryDesc: { fontSize: 12, lineHeight: 17, fontFamily: 'Nunito' },
   activeCheck: {
     position: 'absolute',
@@ -370,11 +356,6 @@ const sc = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-
-  starsRow: { flexDirection: 'row', gap: 8 },
-  starBtn: { padding: 4 },
-  starEmoji: { fontSize: 30 },
-  ratingLabel: { fontSize: 13, fontWeight: '700', marginTop: -4, fontFamily: 'NunitoBold' },
 
   inputWrap: {
     borderRadius: 16,
@@ -393,7 +374,7 @@ const sc = StyleSheet.create({
     borderRadius: 14,
     paddingVertical: 15,
   },
-  submitTxt: { fontSize: 15, fontWeight: '700', fontFamily: 'MontserratBold' },
+  submitTxt: { fontSize: 15, fontFamily: 'NunitoBold' },
 
   privacyNote: { fontSize: 12, textAlign: 'center', lineHeight: 17, fontFamily: 'Nunito' },
 
@@ -414,12 +395,11 @@ const sc = StyleSheet.create({
   },
   successTitle: {
     fontSize: 22,
-    fontWeight: '800',
     letterSpacing: -0.4,
     textAlign: 'center',
-    fontFamily: 'Cabinet',
+    fontFamily: 'Cabinet-ExtraBold',
   },
-  successSub: { fontSize: 14, lineHeight: 21, textAlign: 'center', maxWidth: 280 },
+  successSub: { fontSize: 14, lineHeight: 21, textAlign: 'center', maxWidth: 280, fontFamily: 'Nunito' },
   successBtn: { borderRadius: 14, paddingVertical: 15, alignItems: 'center' },
-  successBtnTxt: { color: 'white', fontSize: 15, fontWeight: '700', fontFamily: 'Nunito' },
+  successBtnTxt: { color: 'white', fontSize: 15, fontFamily: 'NunitoBold' },
 });

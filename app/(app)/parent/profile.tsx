@@ -111,7 +111,7 @@ export default function Profile() {
         <View style={styles.editRow}>
           <TouchableOpacity
             style={[styles.editBtn, { borderColor: palette.border }]}
-            onPress={() => router.push('/(dm-modal)/edit_profile')}
+            onPress={() => router.push('/(staff-modal)/edit_profile')}
             activeOpacity={0.75}>
             <Text style={[styles.editBtnText, { color: palette.text }]}>Edit Profile</Text>
           </TouchableOpacity>

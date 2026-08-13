@@ -17,6 +17,7 @@ export interface ParentFinancialInvoice {
   gracePeriodApproved?: string | null;
   amountPaid?: number;
   amountOutstanding?: number;
+  paidAt?: string | null;
   book: {
     id: string;
     title: string;

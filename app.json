@@ -50,7 +50,7 @@
     },
     "android": {
       "adaptiveIcon": {
-        "foregroundImage": "./assets/atlas-icon.png",
+        "foregroundImage": "./assets/atlas-adaptive-foreground.png",
         "backgroundColor": "#ffffff"
       },
       "splash": {

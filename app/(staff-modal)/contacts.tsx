@@ -12,12 +12,12 @@ import {
   StyleSheet,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useRouter, useLocalSearchParams } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
 import { Ionicons } from '@expo/vector-icons';
 import { chatService, Contact } from '@/api/services/chat.service';
 import { getDisplayRole } from '@/lib/formatRole';
-import { getContactGroupKey } from '@/lib/staffRoles';
+import { getContactGroupKey, resolveStaffDisplayRole } from '@/lib/staffRoles';
 import { AttendanceService } from '@/api/services/attendance.service';
 import { Classroom } from '@/types/api';
 import { useAuth } from '@/context/AuthContext';
@@ -27,12 +27,13 @@ import { useTheme } from '@/context/ThemeContext';
 const ROLE_LABELS: Record<string, string> = {
   ADMIN: 'Administration',
   DOS: 'Academics (Director of Studies)',
+  STAFF_ACADEMICS: 'Staff (Academics)',
   DM: 'Discipline Master',
   BURSAR: 'Finance (Bursar)',
   TEACHER: 'Teachers',
   PARENT: 'Parents',
 };
-const ROLE_ORDER = ['ADMIN', 'DOS', 'DM', 'BURSAR', 'TEACHER', 'PARENT'];
+const ROLE_ORDER = ['ADMIN', 'DOS', 'STAFF_ACADEMICS', 'DM', 'BURSAR', 'TEACHER', 'PARENT'];
 const ACCENT_COLORS = ['#005EC4', '#10B981', '#F59E0B', '#8B5CF6', '#EC4899', '#EF4444'];
 
 function avatarColor(name: string) {
@@ -41,23 +42,42 @@ function avatarColor(name: string) {
   return ACCENT_COLORS[Math.abs(hash) % ACCENT_COLORS.length];
 }
 
-type ComposeMode = 'direct' | 'classroom';
+type ComposeMode = 'direct' | 'classroom' | 'group';
 type ClassroomGroupOption = { id: string; code: string; title: string; subtitle: string };
 
 export default function ContactsScreen() {
   const { palette, isDark } = useTheme();
   const router = useRouter();
+  const params = useLocalSearchParams<{ mode?: string }>();
   const { session } = useAuth();
   const insets = useSafeAreaInsets();
 
   const [search, setSearch] = useState('');
-  const [mode, setMode] = useState<ComposeMode>('direct');
+  const [mode, setMode] = useState<ComposeMode>(params.mode === 'group' ? 'group' : 'direct');
   const [creatingSectionId, setCreatingSectionId] = useState<string | null>(null);
   const [selectedClassroom, setSelectedClassroom] = useState<ClassroomGroupOption | null>(null);
 
-  const allowClassroomGroups = ['SUPER_ADMIN', 'ADMIN', 'DOS', 'DM', 'TEACHER'].includes(
-    session?.user?.role || ''
-  );
+  // WhatsApp-style custom group: pick any set of contacts, then name it.
+  const [selectedContactIds, setSelectedContactIds] = useState<Set<string>>(new Set());
+  const [groupStep, setGroupStep] = useState<'select' | 'name'>('select');
+  const [groupName, setGroupName] = useState('');
+  const [creatingGroup, setCreatingGroup] = useState(false);
+
+  const resolvedRole =
+    session?.user?.role === 'STAFF'
+      ? resolveStaffDisplayRole(session.user.staffRole || '')
+      : session?.user?.role;
+  const allowClassroomGroups = [
+    'SUPER_ADMIN',
+    'ADMIN',
+    'DOS',
+    'DM',
+    'STAFF_ACADEMICS',
+    'TEACHER',
+  ].includes(resolvedRole || '');
+  // Freeform "pick anyone" groups are scoped tighter than classroom groups —
+  // an admin managing whole-school communication, not every staff role.
+  const allowCustomGroups = ['SUPER_ADMIN', 'ADMIN'].includes(resolvedRole || '');
 
   const { data: contacts = [], isLoading: contactsLoading } = useQuery({
     queryKey: ['contacts'],
@@ -93,12 +113,14 @@ export default function ContactsScreen() {
     const q = search.toLowerCase();
     return Array.from(deduped.values())
       .map((c) => {
-        const code = (c.section.name || '').replace(/\s+/g, '');
+        const gradeCode = (c.section.grade?.code || '').replace(/\s+/g, '');
+        const sectionName = (c.section.name || '').replace(/\s+/g, '');
+        const code = `${gradeCode}${sectionName}`;
         return {
           id: c.section.id,
           code,
           title: `${code} Parents`,
-          subtitle: `${c.students.length} students · ${c.section.grade.name || ''} ${code}`,
+          subtitle: `${c.students.length} students${c.section.grade.name ? ` · ${c.section.grade.name}` : ''}`,
         };
       })
       .filter((i) => i.title.toLowerCase().includes(q) || i.subtitle.toLowerCase().includes(q))
@@ -109,7 +131,7 @@ export default function ContactsScreen() {
     try {
       const res = await chatService.getOrCreateConversation(contact.id);
       router.replace({
-        pathname: '/(dm-modal)/chat',
+        pathname: '/(staff-modal)/chat',
         params: {
           conversationId: res.data.id,
           participantName: contact.name,
@@ -128,7 +150,7 @@ export default function ContactsScreen() {
       const res = await chatService.createSectionGroup(sectionId);
       const group = res.data;
       router.replace({
-        pathname: '/(dm-modal)/chat',
+        pathname: '/(staff-modal)/chat',
         params: {
           conversationId: group.id,
           participantName: group.name || fallbackTitle,
@@ -146,14 +168,53 @@ export default function ContactsScreen() {
     }
   };
 
+  const toggleContactSelection = (contactId: string) => {
+    setSelectedContactIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(contactId)) next.delete(contactId);
+      else next.add(contactId);
+      return next;
+    });
+  };
+
+  const handleCreateCustomGroup = async () => {
+    if (!groupName.trim() || selectedContactIds.size === 0) return;
+    try {
+      setCreatingGroup(true);
+      const res = await chatService.createGroup({
+        name: groupName.trim(),
+        participantIds: Array.from(selectedContactIds),
+      });
+      const group = res.data;
+      router.replace({
+        pathname: '/(staff-modal)/chat',
+        params: {
+          conversationId: group.id,
+          participantName: group.name || groupName.trim(),
+          participantAvatar: group.avatar || '',
+          displayRole: 'Group',
+          conversationType: 'GROUP',
+          isReadOnly: '0',
+          myRole: 'ADMIN',
+        },
+      } as any);
+    } catch (e: any) {
+      Alert.alert('Error', e?.message || 'Unable to create this group.');
+    } finally {
+      setCreatingGroup(false);
+    }
+  };
+
   const renderContact = ({ item }: { item: Contact }) => {
     const color = avatarColor(item.name);
     const initial = (item.name[0] || '?').toUpperCase();
+    const isGroupMode = mode === 'group';
+    const isSelected = selectedContactIds.has(item.id);
     return (
       <TouchableOpacity
         style={styles.contactRow}
         activeOpacity={0.65}
-        onPress={() => handleSelectContact(item)}>
+        onPress={() => (isGroupMode ? toggleContactSelection(item.id) : handleSelectContact(item))}>
         <View style={[styles.contactAvatar, { backgroundColor: color + '18' }]}>
           {item.avatar ? (
             <Image source={{ uri: item.avatar }} style={{ width: '100%', height: '100%', borderRadius: 22 }} />
@@ -165,6 +226,13 @@ export default function ContactsScreen() {
           <Text style={[styles.contactName, { color: palette.text }]}>{item.name}</Text>
           <Text style={[styles.contactRole, { color: palette.textMuted }]}>{getDisplayRole(item)}</Text>
         </View>
+        {isGroupMode && (
+          <Ionicons
+            name={isSelected ? 'checkmark-circle' : 'ellipse-outline'}
+            size={22}
+            color={isSelected ? '#005EC4' : palette.textMuted + '60'}
+          />
+        )}
       </TouchableOpacity>
     );
   };
@@ -212,36 +280,50 @@ export default function ContactsScreen() {
 
       {/* ── Header ── */}
       <View style={[styles.header, { paddingTop: insets.top + 12, borderBottomColor: palette.border }]}>
-        <TouchableOpacity onPress={() => router.back()} hitSlop={10}>
-          <Ionicons name="chevron-down" size={26} color={palette.text} />
+        <TouchableOpacity
+          onPress={() => (mode === 'group' && groupStep === 'name' ? setGroupStep('select') : router.back())}
+          hitSlop={10}>
+          <Ionicons
+            name={mode === 'group' && groupStep === 'name' ? 'chevron-back' : 'chevron-down'}
+            size={26}
+            color={palette.text}
+          />
         </TouchableOpacity>
-        <Text style={[styles.headerTitle, { color: palette.text }]}>New Message</Text>
+        <Text style={[styles.headerTitle, { color: palette.text }]}>
+          {mode === 'group' ? (groupStep === 'name' ? 'Name Group' : 'New Group') : 'New Message'}
+        </Text>
         <View style={{ width: 26 }} />
       </View>
 
-      {/* ── To: field ── */}
-      <View style={[styles.toRow, { borderBottomColor: palette.border }]}>
-        <Text style={[styles.toLabel, { color: palette.textMuted }]}>To:</Text>
-        <TextInput
-          style={[styles.toInput, { color: palette.text }]}
-          placeholder="Search name or role…"
-          placeholderTextColor={palette.textMuted}
-          value={search}
-          onChangeText={setSearch}
-          autoFocus
-          keyboardAppearance={isDark ? 'dark' : 'light'}
-        />
-        {search.length > 0 && (
-          <TouchableOpacity onPress={() => setSearch('')} hitSlop={8}>
-            <Ionicons name="close-circle" size={18} color={palette.textMuted} />
-          </TouchableOpacity>
-        )}
-      </View>
+      {/* ── To: field (hidden once naming the group) ── */}
+      {!(mode === 'group' && groupStep === 'name') && (
+        <View style={[styles.toRow, { borderBottomColor: palette.border }]}>
+          <Text style={[styles.toLabel, { color: palette.textMuted }]}>To:</Text>
+          <TextInput
+            style={[styles.toInput, { color: palette.text }]}
+            placeholder="Search name or role…"
+            placeholderTextColor={palette.textMuted}
+            value={search}
+            onChangeText={setSearch}
+            autoFocus
+            keyboardAppearance={isDark ? 'dark' : 'light'}
+          />
+          {search.length > 0 && (
+            <TouchableOpacity onPress={() => setSearch('')} hitSlop={8}>
+              <Ionicons name="close-circle" size={18} color={palette.textMuted} />
+            </TouchableOpacity>
+          )}
+        </View>
+      )}
 
-      {/* ── Mode toggle (only for staff) ── */}
-      {allowClassroomGroups && (
+      {/* ── Mode toggle ── */}
+      {(allowClassroomGroups || allowCustomGroups) && !(mode === 'group' && groupStep === 'name') && (
         <View style={[styles.modeRow, { borderBottomColor: palette.border }]}>
-          {(['direct', 'classroom'] as const).map((m) => (
+          {([
+            'direct',
+            ...(allowClassroomGroups ? ['classroom'] : []),
+            ...(allowCustomGroups ? ['group'] : []),
+          ] as ComposeMode[]).map((m) => (
             <TouchableOpacity
               key={m}
               style={[
@@ -250,10 +332,15 @@ export default function ContactsScreen() {
                   ? { backgroundColor: '#005EC4' }
                   : { backgroundColor: 'transparent', borderColor: palette.text + '30', borderWidth: 1.5 },
               ]}
-              onPress={() => { setMode(m); setSelectedClassroom(null); }}
+              onPress={() => {
+                setMode(m);
+                setSelectedClassroom(null);
+                setSelectedContactIds(new Set());
+                setGroupStep('select');
+              }}
               activeOpacity={0.75}>
               <Text style={[styles.modePillText, { color: mode === m ? 'white' : palette.text }]}>
-                {m === 'direct' ? 'Direct' : 'Classroom Groups'}
+                {m === 'direct' ? 'Direct' : m === 'classroom' ? 'Classroom Groups' : 'New Group'}
               </Text>
             </TouchableOpacity>
           ))}
@@ -284,7 +371,47 @@ export default function ContactsScreen() {
       )}
 
       {/* ── Content ── */}
-      {mode === 'classroom' && allowClassroomGroups ? (
+      {mode === 'group' && groupStep === 'name' ? (
+        <View style={{ flex: 1, padding: 20 }}>
+          <View style={[styles.groupNameInputWrap, { borderColor: palette.border }]}>
+            <Ionicons name="people" size={18} color="#005EC4" />
+            <TextInput
+              style={[styles.groupNameInput, { color: palette.text }]}
+              placeholder="Group name…"
+              placeholderTextColor={palette.textMuted}
+              value={groupName}
+              onChangeText={setGroupName}
+              autoFocus
+              keyboardAppearance={isDark ? 'dark' : 'light'}
+            />
+          </View>
+
+          <Text style={[styles.groupMembersLabel, { color: palette.textMuted }]}>
+            {selectedContactIds.size} member{selectedContactIds.size === 1 ? '' : 's'}
+          </Text>
+          <View style={styles.groupMembersWrap}>
+            {contacts
+              .filter((c) => selectedContactIds.has(c.id))
+              .map((c) => (
+                <View key={c.id} style={[styles.memberChip, { backgroundColor: avatarColor(c.name) + '18' }]}>
+                  <Text style={[styles.memberChipText, { color: avatarColor(c.name) }]}>{c.name}</Text>
+                </View>
+              ))}
+          </View>
+
+          <TouchableOpacity
+            style={[styles.createGroupBtn, { opacity: groupName.trim() && !creatingGroup ? 1 : 0.5 }]}
+            disabled={!groupName.trim() || creatingGroup}
+            onPress={handleCreateCustomGroup}
+            activeOpacity={0.85}>
+            {creatingGroup ? (
+              <ActivityIndicator size="small" color="white" />
+            ) : (
+              <Text style={styles.createGroupBtnText}>Create Group</Text>
+            )}
+          </TouchableOpacity>
+        </View>
+      ) : mode === 'classroom' && allowClassroomGroups ? (
         classroomsLoading ? (
           <View style={styles.loader}><ActivityIndicator size="large" color="#005EC4" /></View>
         ) : (
@@ -311,7 +438,7 @@ export default function ContactsScreen() {
           renderItem={renderContact}
           renderSectionHeader={renderSectionHeader}
           style={{ flex: 1 }}
-          contentContainerStyle={{ paddingBottom: insets.bottom + 80 }}
+          contentContainerStyle={{ paddingBottom: insets.bottom + (mode === 'group' && selectedContactIds.size > 0 ? 90 : 80) }}
           stickySectionHeadersEnabled
           ListEmptyComponent={
             <View style={styles.emptyBlock}>
@@ -322,6 +449,19 @@ export default function ContactsScreen() {
             </View>
           }
         />
+      )}
+
+      {/* ── Floating "Next" bar while multi-selecting for a new group ── */}
+      {mode === 'group' && groupStep === 'select' && selectedContactIds.size > 0 && (
+        <View style={[styles.nextBar, { paddingBottom: insets.bottom + 12, backgroundColor: palette.card, borderTopColor: palette.border }]}>
+          <Text style={[styles.nextBarCount, { color: palette.text }]}>
+            {selectedContactIds.size} selected
+          </Text>
+          <TouchableOpacity style={styles.nextBtn} onPress={() => setGroupStep('name')} activeOpacity={0.85}>
+            <Text style={styles.nextBtnText}>Next</Text>
+            <Ionicons name="arrow-forward" size={15} color="white" />
+          </TouchableOpacity>
+        </View>
       )}
     </View>
   );
@@ -392,4 +532,53 @@ const styles = StyleSheet.create({
   loader: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   emptyBlock: { alignItems: 'center', paddingTop: 80, gap: 12 },
   emptyText: { fontFamily: 'NunitoSemiBold', fontSize: 14 },
+
+  // ── New Group: name step ──
+  groupNameInputWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    borderWidth: 1.5,
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+  },
+  groupNameInput: { flex: 1, fontFamily: 'Nunito', fontSize: 15 },
+  groupMembersLabel: { fontFamily: 'NunitoBold', fontSize: 12, marginTop: 22, marginBottom: 10 },
+  groupMembersWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  memberChip: { borderRadius: 999, paddingHorizontal: 12, paddingVertical: 7 },
+  memberChipText: { fontFamily: 'NunitoBold', fontSize: 12.5 },
+  createGroupBtn: {
+    marginTop: 28,
+    backgroundColor: '#005EC4',
+    borderRadius: 14,
+    paddingVertical: 14,
+    alignItems: 'center',
+  },
+  createGroupBtnText: { color: 'white', fontFamily: 'NunitoBold', fontSize: 14.5 },
+
+  // ── New Group: floating Next bar ──
+  nextBar: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 20,
+    paddingTop: 12,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  nextBarCount: { fontFamily: 'NunitoBold', fontSize: 14 },
+  nextBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#005EC4',
+    borderRadius: 999,
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+  },
+  nextBtnText: { color: 'white', fontFamily: 'NunitoBold', fontSize: 14 },
 });

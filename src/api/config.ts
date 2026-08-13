@@ -98,6 +98,9 @@ export const API_ENDPOINTS = {
     my: '/announcements/my',
     stats: '/announcements/stats',
   },
+  feedback: {
+    base: '/feedback',
+  },
   notifications: {
     base: '/notifications',
     my: '/notifications/my',

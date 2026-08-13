@@ -125,13 +125,23 @@ export default function Financials() {
 
   const invoices = data?.invoices || [];
   const outstanding = data?.summary?.outstanding || 0;
-  const paidCount = invoices.filter((inv) => inv.status === 'PAID').length;
-  const unpaidCount = invoices.filter((inv) => inv.status !== 'PAID').length;
+  const paidInvoices = invoices.filter((inv) => inv.status === 'PAID');
+  const activeInvoices = invoices.filter((inv) => inv.status !== 'PAID');
+  const paidCount = paidInvoices.length;
+  const unpaidCount = activeInvoices.length;
   const hasOutstanding = outstanding > 0;
+  // Paid invoices move to the History panel — the main list is current/owed only.
   const filteredInvoices =
     activeFilter === 'all'
-      ? invoices
-      : invoices.filter((inv) => getInvoiceType(inv) === activeFilter);
+      ? activeInvoices
+      : activeInvoices.filter((inv) => getInvoiceType(inv) === activeFilter);
+  const recentTransactions = [...paidInvoices]
+    .sort((a, b) => {
+      const ad = a.paidAt || a.issuedAt || '';
+      const bd = b.paidAt || b.issuedAt || '';
+      return bd.localeCompare(ad);
+    })
+    .slice(0, 4);
 
   const formatCurrency = (amount: number, currency: string = 'USD') => {
     if (currency === 'RWF') {
@@ -153,10 +163,17 @@ export default function Financials() {
 
       {/* ── Header ── */}
       <View
-        style={[styles.header, { paddingTop: insets.top + 10, borderBottomColor: palette.border }]}>
+        style={[styles.header, { paddingTop: insets.top + 10 }]}>
         <View style={{ flex: 1 }}>
           <Text style={[styles.headerTitle, { color: palette.text }]}>Financials</Text>
         </View>
+        <TouchableOpacity
+          style={[styles.historyBtn]}
+          activeOpacity={0.7}
+          accessibilityLabel="Payment history"
+          onPress={() => router.push('/(app)/parent/payment-history' as any)}>
+          <Ionicons name="time-outline" size={20} color={palette.text} />
+        </TouchableOpacity>
       </View>
 
       <ScrollView
@@ -209,7 +226,7 @@ export default function Financials() {
           </View>
         </View>
 
-        {/* ── Section label + filter chips ── */}
+        {/* ── Section label + filter chips ──
         <View style={[styles.sectionHeader, { borderBottomColor: palette.border }]}>
           <Text style={[styles.sectionLabel, { color: palette.text }]}>Invoices</Text>
           {invoices.length > 0 && (
@@ -217,7 +234,7 @@ export default function Financials() {
               {filteredInvoices.length}
             </Text>
           )}
-        </View>
+        </View> */}
 
         {/* ── Invoice Rows ── */}
         {isLoading ? (
@@ -229,14 +246,13 @@ export default function Financials() {
           <View style={styles.emptyBlock}>
             <Ionicons name="checkmark-circle-outline" size={36} color="#10B981" />
             <Text style={[styles.emptyText, { color: palette.text }]}>
-              {invoices.length === 0
-                ? 'No invoices'
-                : `No ${activeFilter === 'library' ? 'library' : 'school fees'} invoices`}
+              {invoices.length === 0?
+                 'No invoices':'No Pending Invoices'}
             </Text>
             <Text style={[styles.emptySubText, { color: palette.textMuted }]}>
               {invoices.length === 0
                 ? 'No outstanding or past invoices.'
-                : 'Try a different filter above.'}
+                : 'All invoices are paid.'}
             </Text>
           </View>
         ) : (
@@ -453,16 +469,6 @@ export default function Financials() {
                     {/* Payment actions - only for unpaid invoices */}
                     {inv.status === 'UNPAID' && (
                       <View style={[styles.paymentActions, { marginTop: 16, gap: 8 }]}>
-                        {/* Note input for Mark as Paid
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                          <TextInput
-                            style={[styles.noteInput, { borderColor: palette.border, color: palette.text }]}
-                            placeholder="Add a note (optional)"
-                            placeholderTextColor={palette.textMuted}
-                            value={paymentNote}
-                            onChangeText={setPaymentNote}
-                          />
-                        </View> */}
                         <TouchableOpacity
                           style={[styles.paymentBtn, { backgroundColor: '#10B981' }]}
                           onPress={() => {
@@ -513,7 +519,7 @@ export default function Financials() {
         )}
 
         {/* ── Payment notice ── */}
-        {invoices.length > 0 && (
+        {/* {invoices.length > 0 && (
           <View style={styles.noticeRow}>
             <Ionicons
               name="information-circle-outline"
@@ -525,7 +531,7 @@ export default function Financials() {
               Invoices are generated automatically and billed to the parent app account.
             </Text>
           </View>
-        )}
+        )} */}
 
         {/* Date Picker Modal for Grace Request */}
         {showDatePicker && (
@@ -608,7 +614,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: 16,
     paddingBottom: 14,
-    borderBottomWidth: StyleSheet.hairlineWidth,
   },
   backBtn: { marginRight: 8 },
   headerTitle: { fontFamily: 'Cabinet-Bold', fontSize: 24, letterSpacing: -0.5 },
@@ -813,4 +818,76 @@ const styles = StyleSheet.create({
   invoiceNameRow: { flexDirection: 'row', alignItems: 'center', gap: 7, flexWrap: 'wrap' },
   invoiceTypePill: { borderRadius: 6, paddingHorizontal: 7, paddingVertical: 2 },
   invoiceTypeTxt: { fontFamily: 'NunitoBold', fontSize: 10, letterSpacing: 0.2 },
+
+  // History button + modal
+  historyBtn: {
+    width: 36,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  historyBtnText: { fontFamily: 'NunitoBold', fontSize: 12 },
+
+  transactionsSection: { paddingHorizontal: 20, marginTop: 24 },
+  transactionsHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    paddingBottom: 10,
+  },
+  transactionsTitle: { fontFamily: 'NunitoBold', fontSize: 14 },
+  viewAllBtn: { paddingVertical: 4, paddingHorizontal: 8 },
+  viewAllText: { fontFamily: 'NunitoSemiBold', fontSize: 12 },
+  transactionsCard: {
+    borderWidth: 1,
+    borderRadius: 18,
+    overflow: 'hidden',
+  },
+  transactionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+  },
+  transactionIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  transactionDetails: { flex: 1 },
+  transactionLabel: { fontFamily: 'NunitoBold', fontSize: 13.5 },
+  transactionSub: { fontFamily: 'Nunito', fontSize: 11.5, marginTop: 2 },
+  transactionAmount: { fontFamily: 'NunitoBlack', fontSize: 14 },
+  transactionStatus: { fontFamily: 'NunitoSemiBold', fontSize: 10.5, marginTop: 2 },
+  historyContainer: {
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    padding: 20,
+  },
+  historyHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 16,
+  },
+  historyRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 12,
+  },
+  historyIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
 });

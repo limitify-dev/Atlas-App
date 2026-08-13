@@ -7,7 +7,6 @@ import {
   PermissionsResponse,
   QueryPermissionsParams,
   CreatePermissionRequest,
-  UpdatePermissionStatusRequest,
 } from '@/types/api';
 
 export class PermissionService {
@@ -45,13 +44,21 @@ export class PermissionService {
     return response.data;
   }
 
-  static async updatePermissionStatus(
-    id: string,
-    data: UpdatePermissionStatusRequest
-  ): Promise<Permission> {
-    const response = await apiClient.patch<Permission>(
-      `${API_ENDPOINTS.permissions.base}/${id}/status`,
-      data
+  // NOTE: the API has no generic PATCH .../status route — approval and
+  // rejection are separate POST endpoints, each with its own guard
+  // (staff/admin only) and side effects (QR generation, notifications).
+  static async approvePermission(id: string, remarks?: string): Promise<Permission> {
+    const response = await apiClient.post<Permission>(
+      `${API_ENDPOINTS.permissions.base}/${id}/approve`,
+      { remarks }
+    );
+    return response.data;
+  }
+
+  static async rejectPermission(id: string, remarks?: string): Promise<Permission> {
+    const response = await apiClient.post<Permission>(
+      `${API_ENDPOINTS.permissions.base}/${id}/reject`,
+      { remarks }
     );
     return response.data;
   }

@@ -9,12 +9,12 @@ import {
   Pressable,
   Linking,
   TextInput,
-  Dimensions,
   Alert,
   StatusBar,
   ActivityIndicator,
+  StyleSheet,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams } from 'expo-router';
 import { format } from 'date-fns';
 import { useAttendanceByDate, useMarkAttendance } from '@/hooks/useAttendance';
@@ -26,13 +26,12 @@ import { chatService } from '@/api/services/chat.service';
 import { CachedImage as Image } from '@/components/ui/CachedImage';
 import { useTheme } from '@/context/ThemeContext';
 
-const { width } = Dimensions.get('window');
-
 type ActionType = 'attendance' | 'behavior' | 'permissions' | null;
 
 export default function StudentDetail() {
   const params = useLocalSearchParams();
   const { palette, isDark } = useTheme();
+  const insets = useSafeAreaInsets();
   const today = format(new Date(), 'yyyy-MM-dd');
 
   const [student, setStudent] = useState<any>(null);
@@ -137,7 +136,7 @@ export default function StudentDetail() {
 
         Alert.alert('Success', `Attendance marked as ${status.toLowerCase()}`);
         refetchAttendance();
-      } catch (error) {
+      } catch {
         Alert.alert('Error', 'Failed to mark attendance');
       }
     },
@@ -160,7 +159,7 @@ export default function StudentDetail() {
       Alert.alert('Success', 'Points added successfully');
       setPointsReason('');
       refetchPoints();
-    } catch (error) {
+    } catch {
       Alert.alert('Error', 'Failed to add points');
     }
   }, [student?.id, pointsToAdd, pointsReason, addPoints, refetchPoints]);
@@ -181,7 +180,7 @@ export default function StudentDetail() {
       Alert.alert('Success', 'Points deducted successfully');
       setPointsReason('');
       refetchPoints();
-    } catch (error) {
+    } catch {
       Alert.alert('Error', 'Failed to deduct points');
     }
   }, [student?.id, pointsToAdd, pointsReason, deductPoints, refetchPoints]);
@@ -238,8 +237,6 @@ export default function StudentDetail() {
 
   // Extract parent information
   const parents = student.parents && student.parents.length > 0 ? student.parents : [];
-  const primaryParent = parents.find((p: any) => p.isPrimary) || parents[0];
-
   // Fallback avatar
   const avatarUri = student.photoUrl || null;
 
@@ -250,94 +247,117 @@ export default function StudentDetail() {
     return date.toLocaleDateString('en-US', { month: 'short', year: '2-digit' });
   };
 
-  // Calculate age or rank
-  const getAge = () => {
-    if (!student.dateOfBirth) return 'N/A';
-    const birthDate = new Date(student.dateOfBirth);
-    const today = new Date();
-    const age = today.getFullYear() - birthDate.getFullYear();
-    return `${age} yrs`;
-  };
+  const attendanceColor = studentAttendance
+    ? studentAttendance.status === 'PRESENT'
+      ? '#10B981'
+      : studentAttendance.status === 'LATE'
+        ? '#F59E0B'
+        : '#EF4444'
+    : palette.textMuted;
 
   return (
-    <SafeAreaView className="flex-1" style={{ backgroundColor: palette.background }}>
-      <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
+    <View style={[styles.root, { backgroundColor: palette.background }]}>
+      <StatusBar
+        translucent
+        backgroundColor="transparent"
+        barStyle={isDark ? 'light-content' : 'dark-content'}
+      />
+
       <View
-        className="flex-row items-center justify-between px-6 py-4"
-        style={{ backgroundColor: palette.card }}>
-        <TouchableOpacity
-          onPress={() => router.back()}
-          className="rounded-xl p-2"
-          style={{ backgroundColor: palette.cardSoft }}>
-          <Ionicons name="chevron-back" size={24} color={palette.text} />
-        </TouchableOpacity>
-        <Text className="font-n-black text-lg" style={{ color: palette.text }}>
-          Student Profile
-        </Text>
-        <View className="w-8" />
-      </View>
-
-      <ScrollView className="flex-1" showsVerticalScrollIndicator={false}>
-        <View
-          className="items-center pb-6 pt-8"
-          style={{
-            borderBottomWidth: 0.3,
+        style={[
+          styles.header,
+          {
+            paddingTop: insets.top + 10,
             borderBottomColor: palette.border,
-            backgroundColor: palette.card,
-          }}>
-          <View className="relative">
-            <View className="rounded-[45px] border-4 p-1" style={{ borderColor: palette.chip }}>
-              {avatarUri ? (
-                <Image source={{ uri: avatarUri }} className="h-32 w-32 rounded-[40px]" />
-              ) : (
-                <View
-                  className="h-32 w-32 items-center justify-center rounded-[40px]"
-                  style={{ backgroundColor: palette.cardSoft }}>
-                  <Ionicons name="person" size={64} color={palette.textMuted} />
-                </View>
-              )}
-            </View>
-            <View
-              className={`absolute bottom-1 right-1 h-6 w-6 items-center justify-center rounded-full border-4 ${student.status === 'ACTIVE' ? 'bg-green-500' : 'bg-gray-400'}`}
-              style={{ borderColor: palette.card }}
-            />
-          </View>
-
-          <Text className="mt-4 font-n-semibold text-2xl" style={{ color: palette.text }}>
+            backgroundColor: palette.background,
+          },
+        ]}>
+        <TouchableOpacity onPress={() => router.back()} hitSlop={10} style={styles.backButton}>
+          <Ionicons name="chevron-back" size={26} color={palette.text} />
+        </TouchableOpacity>
+        <View style={styles.headerCopy}>
+          <Text style={[styles.headerTitle, { color: palette.text }]} numberOfLines={1}>
             {displayName}
           </Text>
-          <Text
-            className="mt-1 font-n-bold text-[10px] uppercase tracking-widest"
-            style={{ color: palette.textMuted }}>
-            {student.grade?.educationLevel || student.level || student.grade || ''} LEVEL •{' '}
-            {student.section?.name || ''}
+          <Text style={[styles.headerSubtitle, { color: palette.textMuted }]} numberOfLines={1}>
+            {[student.grade?.code || student.grade?.name || student.level, student.section?.name]
+              .filter(Boolean)
+              .join(' · ') || 'Student profile'}
           </Text>
         </View>
-
-        {/* --- QUICK INFO STRIP --- */}
-        <View className="-mt-4 flex-row justify-between px-6">
-          <InfoBox
-            label="ID"
-            value={student.studentId || 'N/A'}
-            icon="finger-print"
-            palette={palette}
-          />
-          <InfoBox
-            label="Entry"
-            value={formatDate(student.admissionDate)}
-            icon="calendar"
-            palette={palette}
-          />
-          <InfoBox label="Age" value={getAge()} icon="person" palette={palette} />
-        </View>
-
-        <View className="mt-8 px-6">
-          <Text className="mb-4 font-n-bold text-lg" style={{ color: palette.text }}>
-            Student Information
-          </Text>
+        <View
+          style={[
+            styles.statusPill,
+            { backgroundColor: student.status === 'ACTIVE' ? '#10B98118' : palette.cardSoft },
+          ]}>
           <View
-            className="mb-6 rounded-3xl border p-5"
-            style={{ borderColor: palette.border, backgroundColor: palette.card }}>
+            style={[
+              styles.statusDot,
+              { backgroundColor: student.status === 'ACTIVE' ? '#10B981' : '#94A3B8' },
+            ]}
+          />
+          <Text
+            style={[
+              styles.statusText,
+              { color: student.status === 'ACTIVE' ? '#10B981' : palette.textMuted },
+            ]}>
+            {student.status === 'ACTIVE' ? 'Active' : student.status || 'Unknown'}
+          </Text>
+        </View>
+      </View>
+
+      <ScrollView
+        className="flex-1"
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={{ paddingBottom: insets.bottom + 48 }}>
+        <View style={[styles.summaryStrip, { borderBottomColor: palette.border }]}>
+          <View style={[styles.summaryAvatar, { backgroundColor: palette.chip }]}>
+            {avatarUri ? (
+              <Image source={{ uri: avatarUri }} style={styles.summaryAvatarImage} />
+            ) : (
+              <Text style={[styles.summaryAvatarInitial, { color: palette.primary }]}>
+                {displayName[0]?.toUpperCase() || '?'}
+              </Text>
+            )}
+          </View>
+          <SummaryStat
+            value={isLoadingAttendance ? '…' : studentAttendance?.status || 'Not set'}
+            label="Today"
+            color={attendanceColor}
+            mutedColor={palette.textMuted}
+          />
+          <View style={[styles.summaryDivider, { backgroundColor: palette.border }]} />
+          <SummaryStat
+            value={isLoadingPoints ? '…' : String(currentPoints)}
+            label="Conduct"
+            color={pointsInfo.color}
+            mutedColor={palette.textMuted}
+          />
+          <View style={[styles.summaryDivider, { backgroundColor: palette.border }]} />
+          <SummaryStat
+            value={isLoadingPermissions ? '…' : String(studentPermissions.length)}
+            label="Permissions"
+            color="#005EC4"
+            mutedColor={palette.textMuted}
+          />
+        </View>
+
+        <View style={styles.section}>
+          <SectionHeading label="Student information" color={palette.textMuted} />
+          <View
+            style={[styles.card, { borderColor: palette.border, backgroundColor: palette.card }]}>
+            <InfoRow
+              icon="finger-print-outline"
+              label="Student ID"
+              value={student.studentId || 'N/A'}
+              palette={palette}
+            />
+            <InfoRow
+              icon="calendar-outline"
+              label="Entry"
+              value={formatDate(student.admissionDate)}
+              palette={palette}
+            />
             <InfoRow icon="mail" label="Email" value={student.email || 'N/A'} palette={palette} />
             <InfoRow icon="call" label="Phone" value={student.phone || 'N/A'} palette={palette} />
             <InfoRow
@@ -361,18 +381,12 @@ export default function StudentDetail() {
             />
           </View>
 
-          {/* --- MODERN ACTION TILES --- */}
-          <Text className="mb-4 font-n-bold text-lg" style={{ color: palette.text }}>
-            Direct Actions
-          </Text>
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerClassName="justify-between">
+          <SectionHeading label="Direct actions" color={palette.textMuted} />
+          <View style={styles.quickActions}>
             <ActionTile
               label="Attendance"
-              icon="calendar"
-              color="#3b82f6"
+              icon="calendar-outline"
+              color="#005EC4"
               palette={palette}
               active={activeAction === 'attendance'}
               onPress={() => setActiveAction(activeAction === 'attendance' ? null : 'attendance')}
@@ -393,15 +407,15 @@ export default function StudentDetail() {
               active={activeAction === 'permissions'}
               onPress={() => setActiveAction(activeAction === 'permissions' ? null : 'permissions')}
             />
-          </ScrollView>
+          </View>
 
           {/* --- EXPANDABLE ACTION CONTENT --- */}
           {activeAction === 'attendance' && (
             <View
-              className="mt-4 rounded-3xl p-6 shadow-xl"
+              className="mt-3 rounded-2xl border p-5"
               style={{
                 backgroundColor: palette.card,
-                shadowColor: isDark ? '#000000' : '#93C5FD',
+                borderColor: palette.border,
               }}>
               <Text className="mb-4 font-n-bold" style={{ color: palette.text }}>
                 Today&apos;s Attendance
@@ -409,23 +423,16 @@ export default function StudentDetail() {
               {studentAttendance ? (
                 // Already recorded - show status
                 <View
-                  className={`rounded-2xl p-4 ${
-                    studentAttendance.status === 'PRESENT'
-                      ? 'border border-emerald-200 bg-emerald-50'
-                      : studentAttendance.status === 'LATE'
-                        ? 'border border-amber-200 bg-amber-50'
-                        : 'border border-red-200 bg-red-50'
-                  }`}>
+                  className="rounded-2xl border p-4"
+                  style={{
+                    borderColor: `${attendanceColor}35`,
+                    backgroundColor: `${attendanceColor}12`,
+                  }}>
                   <View className="flex-row items-center justify-between">
                     <View className="flex-row items-center">
                       <View
-                        className={`h-10 w-10 items-center justify-center rounded-full ${
-                          studentAttendance.status === 'PRESENT'
-                            ? 'bg-emerald-500'
-                            : studentAttendance.status === 'LATE'
-                              ? 'bg-amber-500'
-                              : 'bg-red-500'
-                        }`}>
+                        className="h-10 w-10 items-center justify-center rounded-full"
+                        style={{ backgroundColor: attendanceColor }}>
                         <Ionicons
                           name={
                             studentAttendance.status === 'PRESENT'
@@ -439,14 +446,7 @@ export default function StudentDetail() {
                         />
                       </View>
                       <View className="ml-3">
-                        <Text
-                          className={`font-n-bold text-base ${
-                            studentAttendance.status === 'PRESENT'
-                              ? 'text-emerald-700'
-                              : studentAttendance.status === 'LATE'
-                                ? 'text-amber-700'
-                                : 'text-red-700'
-                          }`}>
+                        <Text className="font-n-bold text-base" style={{ color: attendanceColor }}>
                           {studentAttendance.status === 'PRESENT'
                             ? 'Present'
                             : studentAttendance.status === 'LATE'
@@ -501,10 +501,10 @@ export default function StudentDetail() {
 
           {activeAction === 'behavior' && (
             <View
-              className="mt-4 rounded-3xl p-6 shadow-xl"
+              className="mt-3 rounded-2xl border p-5"
               style={{
                 backgroundColor: palette.card,
-                shadowColor: isDark ? '#000000' : '#FCA5A5',
+                borderColor: palette.border,
               }}>
               {/* Current Points Display */}
               <View className="mb-4 flex-row items-center justify-between">
@@ -601,10 +601,10 @@ export default function StudentDetail() {
 
           {activeAction === 'permissions' && (
             <View
-              className="mt-4 rounded-3xl p-6 shadow-xl"
+              className="mt-3 rounded-2xl border p-5"
               style={{
                 backgroundColor: palette.card,
-                shadowColor: isDark ? '#000000' : '#86EFAC',
+                borderColor: palette.border,
               }}>
               <Text className="mb-4 font-n-bold" style={{ color: palette.text }}>
                 Active Permissions
@@ -671,9 +671,7 @@ export default function StudentDetail() {
           {/* --- PARENT CONTACT CARDS --- */}
           {parents.length > 0 && (
             <>
-              <Text className="mb-4 mt-10 font-n-bold text-lg" style={{ color: palette.text }}>
-                Guardian Contacts
-              </Text>
+              <SectionHeading label="Guardian contacts" color={palette.textMuted} />
               {parents.map((p: any, index: number) => (
                 <TouchableOpacity
                   key={p.id || index}
@@ -682,7 +680,7 @@ export default function StudentDetail() {
                     setModalVisible(true);
                   }}
                   activeOpacity={0.7}
-                  className="mb-3 flex-row items-center justify-between rounded-3xl border p-5"
+                  className="mb-3 flex-row items-center justify-between rounded-2xl border p-4"
                   style={{ borderColor: palette.border, backgroundColor: palette.card }}>
                   <View className="flex-row items-center">
                     <View
@@ -709,8 +707,6 @@ export default function StudentDetail() {
             </>
           )}
         </View>
-
-        <View className="h-32" />
       </ScrollView>
 
       {/* Modern Action Sheet */}
@@ -762,7 +758,7 @@ export default function StudentDetail() {
                     const res = await chatService.getOrCreateConversation(selectedParent.userId);
                     const conversation = res.data;
                     router.push({
-                      pathname: '/(dm-modal)/chat',
+                      pathname: '/(staff-modal)/chat',
                       params: {
                         conversationId: conversation.id,
                         participantName:
@@ -774,7 +770,8 @@ export default function StudentDetail() {
                         isReadOnly: '0',
                       },
                     } as any);
-                  } catch {
+                  } catch (error) {
+                    console.error('Failed to start conversation', error);
                     Alert.alert('Error', 'Could not start conversation');
                   }
                 }}
@@ -981,43 +978,50 @@ export default function StudentDetail() {
           </View>
         </Modal>
       )}
-    </SafeAreaView>
+    </View>
   );
 }
 
 // --- DESIGN COMPONENTS ---
 
-function InfoBox({ label, value, icon, palette }: any) {
+function SummaryStat({
+  value,
+  label,
+  color,
+  mutedColor,
+}: {
+  value: string;
+  label: string;
+  color: string;
+  mutedColor: string;
+}) {
   return (
-    <View
-      className="w-[30%] items-center rounded-3xl border p-4"
-      style={{ borderColor: palette.border, backgroundColor: palette.card }}>
-      <Ionicons name={icon} size={18} color={palette.primary} />
-      <Text className="mt-2 font-n-bold text-[10px] uppercase" style={{ color: palette.textMuted }}>
-        {label}
-      </Text>
-      <Text className="font-n-bold text-sm" style={{ color: palette.text }} numberOfLines={1}>
+    <View style={styles.summaryStat}>
+      <Text style={[styles.summaryStatValue, { color }]} numberOfLines={1} adjustsFontSizeToFit>
         {value}
       </Text>
+      <Text style={[styles.summaryStatLabel, { color: mutedColor }]}>{label}</Text>
     </View>
   );
+}
+
+function SectionHeading({ label, color }: { label: string; color: string }) {
+  return <Text style={[styles.sectionHeading, { color }]}>{label}</Text>;
 }
 
 function InfoRow({ icon, label, value, last = false, palette }: any) {
   return (
     <View
-      className="flex-row items-center py-3"
-      style={!last ? { borderBottomWidth: 1, borderBottomColor: palette.border } : undefined}>
-      <View
-        className="h-10 w-10 items-center justify-center rounded-xl"
-        style={{ backgroundColor: palette.cardSoft }}>
-        <Ionicons name={icon} size={18} color={palette.primary} />
+      style={[
+        styles.infoRow,
+        !last && { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: palette.border },
+      ]}>
+      <View style={[styles.infoIcon, { backgroundColor: palette.cardSoft }]}>
+        <Ionicons name={icon} size={17} color={palette.primary} />
       </View>
-      <View className="ml-3 flex-1">
-        <Text className="font-n-bold text-xs uppercase" style={{ color: palette.textMuted }}>
-          {label}
-        </Text>
-        <Text className="font-n-semibold text-sm" style={{ color: palette.text }} numberOfLines={1}>
+      <View style={styles.infoCopy}>
+        <Text style={[styles.infoLabel, { color: palette.textMuted }]}>{label}</Text>
+        <Text style={[styles.infoValue, { color: palette.text }]} numberOfLines={1}>
           {value}
         </Text>
       </View>
@@ -1029,18 +1033,19 @@ function ActionTile({ label, icon, color, active, onPress, palette }: any) {
   return (
     <TouchableOpacity
       onPress={onPress}
-      style={{ width: width * 0.3 }}
-      className="items-center justify-center p-4">
-      <View
-        style={{ backgroundColor: active ? color : `${color}20` }}
-        className="mb-3 rounded-2xl p-3 shadow-sm">
-        <Ionicons name={icon} size={24} color={active ? 'white' : color} />
+      activeOpacity={0.72}
+      style={[
+        styles.actionTile,
+        {
+          backgroundColor: active ? `${color}14` : palette.card,
+          borderColor: active ? `${color}55` : palette.border,
+        },
+      ]}>
+      <View style={[styles.actionIcon, { backgroundColor: `${color}18` }]}>
+        <Ionicons name={icon} size={20} color={color} />
       </View>
-      <Text
-        className="font-n-black text-xs"
-        style={{ color: active ? palette.text : palette.textMuted }}>
-        {label}
-      </Text>
+      <Text style={[styles.actionLabel, { color: active ? color : palette.text }]}>{label}</Text>
+      {active && <View style={[styles.actionIndicator, { backgroundColor: color }]} />}
     </TouchableOpacity>
   );
 }
@@ -1074,3 +1079,133 @@ function AttendanceButton({
     </TouchableOpacity>
   );
 }
+
+const styles = StyleSheet.create({
+  root: { flex: 1 },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingBottom: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  backButton: {
+    width: 34,
+    height: 34,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginLeft: -6,
+  },
+  headerCopy: { flex: 1, marginLeft: 4, marginRight: 10 },
+  headerTitle: { fontFamily: 'Cabinet-Bold', fontSize: 20, letterSpacing: -0.3 },
+  headerSubtitle: { fontFamily: 'Nunito', fontSize: 12, marginTop: 1 },
+  statusPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    gap: 5,
+  },
+  statusDot: { width: 6, height: 6, borderRadius: 3 },
+  statusText: {
+    fontFamily: 'NunitoBold',
+    fontSize: 10,
+    textTransform: 'uppercase',
+    letterSpacing: 0.3,
+  },
+  summaryStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 20,
+    paddingVertical: 14,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  summaryAvatar: {
+    width: 48,
+    height: 48,
+    borderRadius: 15,
+    overflow: 'hidden',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 12,
+    flexShrink: 0,
+  },
+  summaryAvatarImage: { width: '100%', height: '100%' },
+  summaryAvatarInitial: { fontFamily: 'Cabinet-Black', fontSize: 21 },
+  summaryStat: { flex: 1, alignItems: 'center', paddingHorizontal: 3 },
+  summaryStatValue: {
+    maxWidth: '100%',
+    fontFamily: 'Cabinet-Black',
+    fontSize: 17,
+    letterSpacing: -0.3,
+    textTransform: 'capitalize',
+  },
+  summaryStatLabel: {
+    marginTop: 2,
+    fontFamily: 'Nunito',
+    fontSize: 10,
+  },
+  summaryDivider: { width: StyleSheet.hairlineWidth, height: 30, marginHorizontal: 2 },
+  section: { paddingHorizontal: 20 },
+  sectionHeading: {
+    marginTop: 24,
+    marginBottom: 10,
+    fontFamily: 'MontserratBlack',
+    fontSize: 11,
+    letterSpacing: 0.7,
+    textTransform: 'uppercase',
+  },
+  card: { borderRadius: 16, borderWidth: 1, overflow: 'hidden' },
+  infoRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    minHeight: 58,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+  },
+  infoIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  infoCopy: { flex: 1, marginLeft: 12 },
+  infoLabel: {
+    fontFamily: 'Nunito',
+    fontSize: 10,
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
+  },
+  infoValue: { marginTop: 1, fontFamily: 'NunitoBold', fontSize: 14 },
+  quickActions: { flexDirection: 'row', gap: 8 },
+  actionTile: {
+    position: 'relative',
+    flex: 1,
+    minHeight: 88,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 16,
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
+  actionIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 7,
+  },
+  actionLabel: { fontFamily: 'NunitoBold', fontSize: 11 },
+  actionIndicator: {
+    position: 'absolute',
+    bottom: 0,
+    left: 18,
+    right: 18,
+    height: 2,
+    borderTopLeftRadius: 2,
+    borderTopRightRadius: 2,
+  },
+});

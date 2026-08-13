@@ -181,7 +181,7 @@ export function usePushNotifications() {
       }
 
       router.replace({
-        pathname: '/(dm-modal)/chat',
+        pathname: '/(staff-modal)/chat',
         params: chatParams,
       } as any);
     };
@@ -191,8 +191,15 @@ export function usePushNotifications() {
       if (token) {
         try {
           await chatService.registerPushToken(token, 'EXPO');
-        } catch (error) {
-          console.error('Failed to register push token:', error);
+        } catch (error: any) {
+          // A 401 here means the cached session was stale (access token
+          // expired with no usable refresh token) — apiClient's interceptor
+          // has already cleared storage and is redirecting to /login, so
+          // this isn't a real failure worth alarming about. Anything else
+          // (network blip, server error) is worth surfacing.
+          if (error?.status !== 401) {
+            console.error('Failed to register push token:', error);
+          }
         }
       }
     });

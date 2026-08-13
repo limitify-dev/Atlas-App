@@ -13,6 +13,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
+import { useAuth } from '@/context/AuthContext';
 import { useTheme } from '@/context/ThemeContext';
 import { eventsService, type SchoolEventApi } from '@/api/services/events.service';
 
@@ -130,7 +131,9 @@ function EventCard({ event, palette, isDark }: { event: SchoolEventApi; palette:
 /* ─── Screen ─────────────────────────────────────────────────── */
 export default function EventsScreen() {
   const router = useRouter();
+  const { session } = useAuth();
   const { palette, isDark } = useTheme();
+  const canCreateEvent = session?.user?.role === 'ADMIN';
   const [activeCategory, setActiveCategory] = useState<EventCategory>('All');
   const [events, setEvents] = useState<SchoolEventApi[]>([]);
   const [loading, setLoading] = useState(true);
@@ -164,12 +167,18 @@ export default function EventsScreen() {
     <SafeAreaView style={{ flex: 1, backgroundColor: palette.background }}>
       <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
 
-      <View style={[sc.header, { borderBottomColor: palette.border }]}>
+      <View style={[sc.header]}>
         <TouchableOpacity style={sc.backBtn} onPress={() => router.back()}>
           <Ionicons name="arrow-back" size={18} color={palette.text} />
         </TouchableOpacity>
         <Text style={[sc.headerTitle, { color: palette.text }]}>Events</Text>
-        <View style={{ width: 36 }} />
+        {canCreateEvent ? (
+          <TouchableOpacity style={sc.backBtn} onPress={() => router.push('/(app)/(admin)/compose-event' as any)}>
+            <Ionicons name="add-circle-outline" size={22} color={palette.text} />
+          </TouchableOpacity>
+        ) : (
+          <View style={{ width: 36 }} />
+        )}
       </View>
 
       {loading ? (
@@ -295,19 +304,19 @@ export default function EventsScreen() {
 const sc = StyleSheet.create({
   header: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    paddingHorizontal: 16, paddingVertical: 10, borderBottomWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 16, paddingVertical: 10,
   },
-  headerTitle: { fontSize: 24, fontWeight: '700', letterSpacing: -0.3, fontFamily: 'Cabinet-Bold' },
+  headerTitle: { fontSize: 24, letterSpacing: -0.3, fontFamily: 'Cabinet-Bold' },
   backBtn: { width: 36, height: 36, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
   heroBanner: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
     marginHorizontal: 16, marginTop: 16, borderRadius: 20, padding: 20,
   },
-  heroTitle: { fontSize: 20, fontWeight: '800', letterSpacing: -0.4, fontFamily: 'Cabinet' },
+  heroTitle: { fontSize: 20, letterSpacing: -0.4, fontFamily: 'Cabinet-ExtraBold' },
   heroSub: { fontSize: 13, marginTop: 3 },
   heroStats: { flexDirection: 'row', alignItems: 'center', gap: 16 },
   heroStat: { alignItems: 'center' },
-  heroStatNum: { fontSize: 24, fontWeight: '800', fontFamily: 'Cabinet' },
+  heroStatNum: { fontSize: 24, fontFamily: 'Cabinet-ExtraBold' },
   heroStatLabel: { fontSize: 11, marginTop: 1 },
   heroStatDivider: { width: 1, height: 28 },
   chip: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 999 },

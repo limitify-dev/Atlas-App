@@ -1,449 +1,732 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  View,
-  Text,
-  FlatList,
-  TouchableOpacity,
-  Pressable,
-  StyleSheet,
-  Dimensions,
-  StatusBar,
-  Modal,
-  Animated,
-  ScrollView,
   ActivityIndicator,
-  RefreshControl,
   Alert,
+  FlatList,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  RefreshControl,
+  StatusBar,
+  StyleSheet,
+  Text,
   TextInput,
+  TouchableOpacity,
+  useWindowDimensions,
+  View,
+  type ImageStyle,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
-import { useTheme } from '@/context/ThemeContext';
-import { useAuth } from '@/context/AuthContext';
-import { CachedImage as Image } from '@/components/ui/CachedImage';
-import { momentsService, type MomentApi } from '@/api/services/events.service';
+import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
-const { width: SW } = Dimensions.get('window');
-const MEDIA_H = SW;
-const GRID_GAP = 10;
-const TILE_W = (SW - 16 * 2 - GRID_GAP) / 2;
-const TILE_H = TILE_W * 1.15;
+import { momentsService, type MomentApi } from '@/api/services/events.service';
+import { CachedImage as Image, prefetchImageUris } from '@/components/ui/CachedImage';
+import { useAuth } from '@/context/AuthContext';
+import { useTheme } from '@/context/ThemeContext';
 
 const CLASS_COLORS = ['#4285F4', '#34A853', '#FBBC04', '#EA4335', '#9C27B0', '#FF6D00', '#00ACC1'];
-
-function timeAgo(iso: string): string {
-  const diff = Date.now() - new Date(iso).getTime();
-  const mins = Math.floor(diff / 60000);
-  if (mins < 1) return 'now';
-  if (mins < 60) return `${mins}m`;
-  const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs}h`;
-  const days = Math.floor(hrs / 24);
-  if (days === 1) return '1d';
-  if (days < 7) return `${days}d`;
-  return new Date(iso).toLocaleDateString('en-US', { day: 'numeric', month: 'short' });
-}
-
 function formatDateHeader(iso: string): string {
   const date = new Date(iso);
-  const now = new Date();
-  if (date.toDateString() === now.toDateString()) return 'Today';
-  const yesterday = new Date(now);
+  const today = new Date();
+
+  if (date.toDateString() === today.toDateString()) return 'Today';
+
+  const yesterday = new Date(today);
   yesterday.setDate(yesterday.getDate() - 1);
   if (date.toDateString() === yesterday.toDateString()) return 'Yesterday';
-  const sameYear = date.getFullYear() === now.getFullYear();
+
   return date.toLocaleDateString('en-US', {
     weekday: 'long',
     month: 'long',
     day: 'numeric',
-    year: sameYear ? undefined : 'numeric',
+    year: date.getFullYear() === today.getFullYear() ? undefined : 'numeric',
   });
 }
 
-function classKey(m: MomentApi) {
-  return m.sectionId ?? m.classLabel ?? 'School';
+function formatMomentDate(iso: string): string {
+  return new Date(iso).toLocaleDateString('en-US', {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+}
+
+function classKey(moment: MomentApi): string {
+  return moment.sectionId ?? moment.classLabel ?? 'School';
 }
 
 type ClassFilter = { key: string; label: string; color: string };
 
 function buildFilters(moments: MomentApi[]): ClassFilter[] {
-  const map = new Map<string, string>();
-  moments.forEach((m) => {
-    const key = classKey(m);
-    if (!map.has(key)) map.set(key, m.classLabel ?? 'School');
+  const classes = new Map<string, string>();
+  moments.forEach((moment) => {
+    const key = classKey(moment);
+    if (!classes.has(key)) classes.set(key, moment.classLabel ?? 'School');
   });
-  return Array.from(map.entries()).map(([key, label], idx) => ({
+
+  return Array.from(classes.entries()).map(([key, label], index) => ({
     key,
     label,
-    color: CLASS_COLORS[idx % CLASS_COLORS.length],
+    color: CLASS_COLORS[index % CLASS_COLORS.length],
   }));
 }
 
-/* ─── Grid rows (date header + 2-up tile rows) ──────────────── */
-type GridRow =
-  | { type: 'header'; key: string; label: string }
-  | { type: 'tiles'; key: string; items: MomentApi[] };
+type AlbumRow =
+  | { type: 'header'; key: string; label: string; albumCount: number }
+  | { type: 'albums'; key: string; moments: MomentApi[] };
 
-function buildGridRows(moments: MomentApi[]): GridRow[] {
-  const groups = new Map<string, MomentApi[]>();
-  moments.forEach((m) => {
-    const key = m.createdAt.slice(0, 10);
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key)!.push(m);
+function buildAlbumRows(moments: MomentApi[], columns: number): AlbumRow[] {
+  const groups = new Map<string, { createdAt: string; moments: MomentApi[] }>();
+  const orderedMoments = [...moments].sort(
+    (left, right) => new Date(right.createdAt).getTime() - new Date(left.createdAt).getTime()
+  );
+
+  orderedMoments.forEach((moment) => {
+    const dateKey = moment.createdAt.slice(0, 10);
+    const group = groups.get(dateKey) ?? { createdAt: moment.createdAt, moments: [] };
+    group.moments.push(moment);
+    groups.set(dateKey, group);
   });
 
-  const rows: GridRow[] = [];
-  Array.from(groups.entries()).forEach(([dateKey, items]) => {
-    rows.push({ type: 'header', key: `h-${dateKey}`, label: formatDateHeader(items[0].createdAt) });
-    for (let i = 0; i < items.length; i += 2) {
-      const pair = items.slice(i, i + 2);
-      rows.push({ type: 'tiles', key: `t-${dateKey}-${i}`, items: pair });
+  const rows: AlbumRow[] = [];
+  groups.forEach((group, dateKey) => {
+    rows.push({
+      type: 'header',
+      key: `header-${dateKey}`,
+      label: formatDateHeader(group.createdAt),
+      albumCount: group.moments.length,
+    });
+
+    for (let index = 0; index < group.moments.length; index += columns) {
+      rows.push({
+        type: 'albums',
+        key: `albums-${dateKey}-${index}`,
+        moments: group.moments.slice(index, index + columns),
+      });
     }
   });
+
   return rows;
 }
 
-/* ─── Collection tile (Google-Photos-style) ─────────────────── */
-function CollectionTile({
+function AlbumCard({
   moment,
-  color,
+  width,
+  palette,
   onPress,
 }: {
   moment: MomentApi;
-  color: string;
+  width: number;
+  palette: any;
   onPress: () => void;
 }) {
-  const count = moment.photoUrls.length;
+  const photos = moment.photoUrls.filter(Boolean).slice(0, 4);
+  const previewHeight = width * 0.9;
+
+  const photoStyle = (index: number): ImageStyle => {
+    if (photos.length === 1) return StyleSheet.absoluteFillObject;
+    if (photos.length === 2) {
+      return { top: 0, bottom: 0, left: index === 0 ? 0 : '50%', width: '50%' as const };
+    }
+    if (photos.length === 3) {
+      if (index === 0) return { top: 0, bottom: 0, left: 0, width: '62%' as const };
+      return {
+        top: index === 1 ? 0 : '50%',
+        right: 0,
+        width: '38%' as const,
+        height: '50%' as const,
+      };
+    }
+    return {
+      top: index < 2 ? 0 : '50%',
+      left: index % 2 === 0 ? 0 : '50%',
+      width: '50%' as const,
+      height: '50%' as const,
+    };
+  };
+
   return (
-    <TouchableOpacity activeOpacity={0.9} onPress={onPress} style={{ width: TILE_W }}>
-      <View style={{ width: TILE_W, height: TILE_H }}>
-        {count > 1 && (
-          <>
-            <View
-              style={[
-                gt.peekLayer,
-                { width: TILE_W - 12, height: TILE_H - 12, top: 10, left: 6, backgroundColor: color + '35' },
-              ]}
-            />
-            <View
-              style={[
-                gt.peekLayer,
-                { width: TILE_W - 6, height: TILE_H - 6, top: 5, left: 3, backgroundColor: color + '55' },
-              ]}
-            />
-          </>
-        )}
-        <View style={{ width: TILE_W, height: TILE_H, borderRadius: 14, overflow: 'hidden' }}>
+    <TouchableOpacity activeOpacity={0.88} onPress={onPress} style={{ width }}>
+      <View
+        style={[styles.albumPreview, { height: previewHeight, backgroundColor: palette.border }]}>
+        {photos.map((uri, index) => (
           <Image
-            source={{ uri: moment.photoUrls[0] }}
-            style={StyleSheet.absoluteFill as any}
+            key={`${uri}-${index}`}
+            source={{ uri }}
+            style={[styles.albumPreviewImage, photoStyle(index)]}
             resizeMode="cover"
+            transition={100}
           />
-          <LinearGradient colors={['transparent', 'rgba(0,0,0,0.72)']} style={gt.grad} />
-          {count > 1 && (
-            <View style={gt.countBadge}>
-              <Ionicons name="images" size={11} color="white" />
-              <Text style={gt.countTxt}>{count}</Text>
-            </View>
-          )}
-          <View style={gt.labelWrap}>
-            <Text style={gt.title} numberOfLines={1}>
-              {moment.title}
-            </Text>
-            <Text style={gt.sub} numberOfLines={1}>
-              {(moment.classLabel ?? 'School')} · {timeAgo(moment.createdAt)}
-            </Text>
-          </View>
+        ))}
+        <View style={styles.albumCountBadge}>
+          <Ionicons name="images" size={12} color="white" />
+          <Text style={styles.albumCountText}>{moment.photoUrls.length}</Text>
         </View>
       </View>
+      <Text style={[styles.albumTitle, { color: palette.text }]} numberOfLines={1}>
+        {moment.title}
+      </Text>
+      <Text style={[styles.albumSubtitle, { color: palette.textMuted }]} numberOfLines={1}>
+        {moment.classLabel ?? 'School'} · {moment.photoUrls.length}{' '}
+        {moment.photoUrls.length === 1 ? 'photo' : 'photos'}
+      </Text>
     </TouchableOpacity>
   );
 }
 
-/* ─── Post header (Instagram-style, inside detail view) ──────── */
-function PostHeader({
+function MomentViewer({
   moment,
+  initialIndex,
+  liked,
   color,
   isOwner,
+  palette,
+  isDark,
+  onClose,
+  onLike,
   onEdit,
   onDelete,
-  palette,
 }: {
   moment: MomentApi;
+  initialIndex: number;
+  liked: boolean;
   color: string;
   isOwner: boolean;
-  onEdit: () => void;
-  onDelete: () => void;
   palette: any;
-}) {
-  const initial = (moment.teacher.name || '?').trim().charAt(0).toUpperCase();
-  return (
-    <View style={ph.row}>
-      {moment.teacher.avatar ? (
-        <Image source={{ uri: moment.teacher.avatar }} style={ph.avatar} resizeMode="cover" />
-      ) : (
-        <View style={[ph.avatar, ph.avatarFallback, { backgroundColor: color + '22' }]}>
-          <Text style={[ph.avatarInitial, { color }]}>{initial}</Text>
-        </View>
-      )}
-      <View style={{ flex: 1, marginLeft: 10 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-          <Text style={[ph.teacherName, { color: palette.text }]} numberOfLines={1}>
-            {moment.teacher.name}
-          </Text>
-          <View style={ph.dot} />
-          <Text style={[ph.time, { color: palette.textMuted }]}>{timeAgo(moment.createdAt)}</Text>
-        </View>
-        <View style={[ph.classPill, { backgroundColor: color + '18', alignSelf: 'flex-start' }]}>
-          <View style={[ph.classDot, { backgroundColor: color }]} />
-          <Text style={[ph.classTxt, { color }]} numberOfLines={1}>
-            {moment.classLabel ?? 'School'}
-          </Text>
-        </View>
-      </View>
-      {isOwner && (
-        <TouchableOpacity
-          hitSlop={10}
-          style={ph.moreBtn}
-          onPress={() =>
-            Alert.alert(moment.title, undefined, [
-              { text: 'Edit', onPress: onEdit },
-              { text: 'Delete', style: 'destructive', onPress: onDelete },
-              { text: 'Cancel', style: 'cancel' },
-            ])
-          }>
-          <Ionicons name="ellipsis-horizontal" size={18} color={palette.textMuted} />
-        </TouchableOpacity>
-      )}
-    </View>
-  );
-}
-
-/* ─── Post media (carousel + double-tap-to-like + tap-to-immerse) ── */
-function PostMedia({
-  photoUrls,
-  liked,
-  onLike,
-  onOpenViewer,
-}: {
-  photoUrls: string[];
-  liked: boolean;
+  isDark: boolean;
+  onClose: () => void;
   onLike: () => void;
-  onOpenViewer: (index: number) => void;
+  onEdit: (title: string, caption: string) => Promise<void>;
+  onDelete: () => void;
 }) {
-  const [page, setPage] = useState(0);
-  const lastTap = useRef(0);
-  const tapTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const heartAnim = useRef(new Animated.Value(0)).current;
+  const { width, height } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const listRef = useRef<FlatList<string>>(null);
+  const lastViewerWidth = useRef(width);
+  const [activeIndex, setActiveIndex] = useState(
+    Math.min(initialIndex, Math.max(moment.photoUrls.length - 1, 0))
+  );
+  const [mode, setMode] = useState<'album' | 'viewer' | 'editing'>('album');
+  const [editTitle, setEditTitle] = useState(moment.title);
+  const [editCaption, setEditCaption] = useState(moment.caption ?? '');
+  const [saving, setSaving] = useState(false);
 
-  const burst = () => {
-    heartAnim.setValue(0);
-    Animated.sequence([
-      Animated.spring(heartAnim, { toValue: 1, friction: 4, useNativeDriver: true }),
-      Animated.timing(heartAnim, { toValue: 0, duration: 260, delay: 220, useNativeDriver: true }),
-    ]).start();
+  useEffect(() => {
+    setActiveIndex(Math.min(initialIndex, Math.max(moment.photoUrls.length - 1, 0)));
+  }, [initialIndex, moment.id, moment.photoUrls.length]);
+
+  useEffect(() => {
+    if (lastViewerWidth.current === width) return;
+    lastViewerWidth.current = width;
+    requestAnimationFrame(() => {
+      listRef.current?.scrollToOffset({ offset: activeIndex * width, animated: false });
+    });
+  }, [activeIndex, width]);
+
+  const jumpToPhoto = (index: number) => {
+    setActiveIndex(index);
+    listRef.current?.scrollToOffset({ offset: index * width, animated: true });
   };
 
-  const handlePress = () => {
-    const now = Date.now();
-    if (now - lastTap.current < 280) {
-      if (tapTimeout.current) {
-        clearTimeout(tapTimeout.current);
-        tapTimeout.current = null;
-      }
-      if (!liked) onLike();
-      burst();
-      lastTap.current = 0;
-    } else {
-      lastTap.current = now;
-      tapTimeout.current = setTimeout(() => onOpenViewer(page), 280);
-    }
+  const showOwnerMenu = () => {
+    Alert.alert(moment.title, undefined, [
+      {
+        text: 'Edit details',
+        onPress: () => {
+          setEditTitle(moment.title);
+          setEditCaption(moment.caption ?? '');
+          setMode('editing');
+        },
+      },
+      { text: 'Delete moment', style: 'destructive', onPress: onDelete },
+      { text: 'Cancel', style: 'cancel' },
+    ]);
   };
+
+  if (mode === 'editing') {
+    return (
+      <SafeAreaView style={[styles.editScreen, { backgroundColor: palette.background }]}>
+        <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
+        <KeyboardAvoidingView
+          style={styles.flex}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+          <View style={[styles.editHeader, { borderBottomColor: palette.border }]}>
+            <TouchableOpacity onPress={() => setMode('album')} hitSlop={12}>
+              <Text style={[styles.editCancel, { color: palette.textMuted }]}>Cancel</Text>
+            </TouchableOpacity>
+            <Text style={[styles.editHeaderTitle, { color: palette.text }]}>Edit moment</Text>
+            <View style={styles.editHeaderSpacer} />
+          </View>
+
+          <View style={styles.editForm}>
+            <Text style={[styles.fieldLabel, { color: palette.textMuted }]}>Title</Text>
+            <TextInput
+              value={editTitle}
+              onChangeText={setEditTitle}
+              placeholder="Moment title"
+              placeholderTextColor={palette.textMuted}
+              style={[
+                styles.input,
+                { color: palette.text, borderColor: palette.border, backgroundColor: palette.card },
+              ]}
+            />
+
+            <Text style={[styles.fieldLabel, { color: palette.textMuted }]}>Description</Text>
+            <TextInput
+              value={editCaption}
+              onChangeText={setEditCaption}
+              placeholder="What was happening in these photos?"
+              placeholderTextColor={palette.textMuted}
+              multiline
+              style={[
+                styles.input,
+                styles.captionInput,
+                { color: palette.text, borderColor: palette.border, backgroundColor: palette.card },
+              ]}
+            />
+
+            <TouchableOpacity
+              activeOpacity={0.8}
+              disabled={saving || !editTitle.trim()}
+              style={[styles.saveButton, { opacity: saving || !editTitle.trim() ? 0.55 : 1 }]}
+              onPress={async () => {
+                setSaving(true);
+                try {
+                  await onEdit(editTitle.trim(), editCaption.trim());
+                  setMode('album');
+                } catch {
+                  // The parent displays the request failure and keeps this form open.
+                } finally {
+                  setSaving(false);
+                }
+              }}>
+              {saving ? (
+                <ActivityIndicator color="white" />
+              ) : (
+                <Text style={styles.saveButtonText}>Save changes</Text>
+              )}
+            </TouchableOpacity>
+          </View>
+        </KeyboardAvoidingView>
+      </SafeAreaView>
+    );
+  }
+
+  if (mode === 'album') {
+    const albumColumns = width >= 700 ? 5 : width >= 500 ? 4 : 3;
+    const albumGap = 2;
+    const albumTileSize = (width - 32 - albumGap * (albumColumns - 1)) / albumColumns;
+
+    return (
+      <SafeAreaView style={[styles.albumScreen, { backgroundColor: palette.background }]}>
+        <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
+
+        <View style={[styles.albumHeader, { borderBottomColor: palette.border }]}>
+          <TouchableOpacity style={styles.albumHeaderButton} onPress={onClose} hitSlop={8}>
+            <Ionicons name="arrow-back" size={22} color={palette.text} />
+          </TouchableOpacity>
+          <Text style={[styles.albumHeaderTitle, { color: palette.text }]} numberOfLines={1}>
+            Moment
+          </Text>
+          {isOwner ? (
+            <TouchableOpacity style={styles.albumHeaderButton} onPress={showOwnerMenu} hitSlop={8}>
+              <Ionicons name="ellipsis-vertical" size={21} color={palette.text} />
+            </TouchableOpacity>
+          ) : (
+            <View style={styles.albumHeaderButton} />
+          )}
+        </View>
+
+        <FlatList
+          key={`moment-album-${albumColumns}`}
+          data={moment.photoUrls}
+          numColumns={albumColumns}
+          keyExtractor={(uri, index) => `${uri}-${index}`}
+          showsVerticalScrollIndicator={false}
+          columnWrapperStyle={{ gap: albumGap }}
+          contentContainerStyle={styles.albumGridContent}
+          ListHeaderComponent={
+            <View style={styles.albumDetails}>
+              <View style={styles.albumDetailsTopRow}>
+                <View style={styles.albumDetailsCopy}>
+                  <Text style={[styles.albumDetailTitle, { color: palette.text }]}>
+                    {moment.title}
+                  </Text>
+                  <Text style={[styles.albumDetailDate, { color: palette.textMuted }]}>
+                    {formatMomentDate(moment.createdAt)} · {moment.photoUrls.length}{' '}
+                    {moment.photoUrls.length === 1 ? 'photo' : 'photos'}
+                  </Text>
+                </View>
+                <TouchableOpacity
+                  style={[
+                    styles.albumLikeButton,
+                    { backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : '#F1F3F4' },
+                  ]}
+                  onPress={onLike}
+                  accessibilityLabel="Like moment">
+                  <Ionicons
+                    name={liked ? 'heart' : 'heart-outline'}
+                    size={22}
+                    color={liked ? '#EA4335' : palette.text}
+                  />
+                  <Text style={[styles.albumLikeCount, { color: palette.text }]}>
+                    {moment.likeCount}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+
+              {!!moment.caption && (
+                <Text style={[styles.albumDetailCaption, { color: palette.textMuted }]}>
+                  {moment.caption}
+                </Text>
+              )}
+
+              <View style={styles.albumAttributionRow}>
+                {moment.teacher.avatar ? (
+                  <Image
+                    source={{ uri: moment.teacher.avatar }}
+                    style={styles.albumAvatar}
+                    resizeMode="cover"
+                  />
+                ) : (
+                  <View style={[styles.albumAvatar, { backgroundColor: `${color}24` }]}>
+                    <Text style={[styles.albumAvatarText, { color }]}>
+                      {(moment.teacher.name || '?').trim().charAt(0).toUpperCase()}
+                    </Text>
+                  </View>
+                )}
+                <View style={styles.albumAttributionCopy}>
+                  <Text style={[styles.albumTeacher, { color: palette.text }]} numberOfLines={1}>
+                    {moment.teacher.name}
+                  </Text>
+                  <View style={styles.albumClassRow}>
+                    <View style={[styles.classDot, { backgroundColor: color }]} />
+                    <Text style={[styles.albumClassText, { color: palette.textMuted }]}>
+                      {moment.classLabel ?? 'School'}
+                    </Text>
+                  </View>
+                </View>
+              </View>
+
+              <Text style={[styles.albumPhotosLabel, { color: palette.text }]}>Photos</Text>
+            </View>
+          }
+          renderItem={({ item, index }) => (
+            <TouchableOpacity
+              activeOpacity={0.9}
+              accessibilityLabel={`Open photo ${index + 1} of ${moment.photoUrls.length}`}
+              onPress={() => {
+                setActiveIndex(index);
+                setMode('viewer');
+              }}
+              style={{ width: albumTileSize, height: albumTileSize, marginBottom: albumGap }}>
+              <Image
+                source={{ uri: item }}
+                style={styles.galleryImage}
+                resizeMode="cover"
+                transition={100}
+              />
+            </TouchableOpacity>
+          )}
+        />
+      </SafeAreaView>
+    );
+  }
 
   return (
-    <View style={{ width: SW, height: MEDIA_H, backgroundColor: '#111' }}>
+    <View style={styles.viewerScreen}>
+      <StatusBar barStyle="light-content" backgroundColor="#000" />
+
       <FlatList
-        data={photoUrls}
+        ref={listRef}
+        data={moment.photoUrls}
         horizontal
         pagingEnabled
+        initialScrollIndex={activeIndex}
+        getItemLayout={(_, index) => ({ length: width, offset: width * index, index })}
+        keyExtractor={(uri, index) => `${uri}-${index}`}
         showsHorizontalScrollIndicator={false}
-        keyExtractor={(uri, i) => `${uri}-${i}`}
-        onMomentumScrollEnd={(e) => setPage(Math.round(e.nativeEvent.contentOffset.x / SW))}
+        windowSize={3}
+        initialNumToRender={2}
+        onMomentumScrollEnd={(event) => {
+          setActiveIndex(Math.round(event.nativeEvent.contentOffset.x / width));
+        }}
+        onScrollToIndexFailed={({ index }) => {
+          requestAnimationFrame(() => listRef.current?.scrollToOffset({ offset: index * width }));
+        }}
         renderItem={({ item }) => (
-          <Pressable onPress={handlePress} style={{ width: SW, height: MEDIA_H }}>
-            <Image source={{ uri: item }} style={{ width: SW, height: MEDIA_H }} resizeMode="cover" />
-          </Pressable>
+          <View style={{ width, height, alignItems: 'center', justifyContent: 'center' }}>
+            <Image
+              source={{ uri: item }}
+              style={{ width, height }}
+              resizeMode="contain"
+              transition={120}
+            />
+          </View>
         )}
       />
 
-      {photoUrls.length > 1 && (
-        <View style={pm.dotsRow}>
-          {photoUrls.map((_, i) => (
-            <View key={i} style={[pm.dot, i === page && pm.dotActive]} />
-          ))}
-        </View>
-      )}
-
-      <Animated.View
+      <LinearGradient
         pointerEvents="none"
-        style={[
-          pm.heartBurst,
-          {
-            opacity: heartAnim,
-            transform: [
-              { scale: heartAnim.interpolate({ inputRange: [0, 1], outputRange: [0.3, 1.3] }) },
-            ],
-          },
-        ]}>
-        <Ionicons name="heart" size={92} color="rgba(255,255,255,0.92)" />
-      </Animated.View>
+        colors={['rgba(0,0,0,0.72)', 'transparent']}
+        style={[styles.viewerTopShade, { height: insets.top + 96 }]}
+      />
+
+      <View style={[styles.viewerHeader, { paddingTop: insets.top + 8 }]}>
+        <TouchableOpacity
+          style={styles.viewerIconButton}
+          onPress={() => setMode('album')}
+          hitSlop={8}>
+          <Ionicons name="arrow-back" size={23} color="white" />
+        </TouchableOpacity>
+
+        <View style={styles.viewerHeaderText}>
+          <Text style={styles.viewerHeaderTitle} numberOfLines={1}>
+            {moment.title}
+          </Text>
+          <Text style={styles.viewerCounter}>
+            {activeIndex + 1} of {moment.photoUrls.length}
+          </Text>
+        </View>
+
+        {isOwner ? (
+          <TouchableOpacity style={styles.viewerIconButton} onPress={showOwnerMenu} hitSlop={8}>
+            <Ionicons name="ellipsis-vertical" size={22} color="white" />
+          </TouchableOpacity>
+        ) : (
+          <View style={styles.viewerIconButton} />
+        )}
+      </View>
+
+      <LinearGradient
+        colors={['transparent', 'rgba(0,0,0,0.93)']}
+        style={[styles.viewerDetails, { paddingBottom: Math.max(insets.bottom, 12) + 8 }]}>
+        <View style={styles.viewerMetaRow}>
+          <View style={[styles.classChip, { backgroundColor: `${color}35` }]}>
+            <View style={[styles.classDot, { backgroundColor: color }]} />
+            <Text style={styles.classChipText} numberOfLines={1}>
+              {moment.classLabel ?? 'School'}
+            </Text>
+          </View>
+          <Text style={styles.viewerDate}>{formatMomentDate(moment.createdAt)}</Text>
+        </View>
+
+        <View style={styles.viewerTitleRow}>
+          <View style={styles.viewerCopy}>
+            <Text style={styles.viewerTitle}>{moment.title}</Text>
+            {!!moment.caption && (
+              <Text style={styles.viewerCaption} numberOfLines={3}>
+                {moment.caption}
+              </Text>
+            )}
+            <Text style={styles.viewerAuthor}>Shared by {moment.teacher.name}</Text>
+          </View>
+          <TouchableOpacity
+            style={styles.likeButton}
+            onPress={onLike}
+            accessibilityLabel="Like moment">
+            <Ionicons
+              name={liked ? 'heart' : 'heart-outline'}
+              size={25}
+              color={liked ? '#FF5A67' : 'white'}
+            />
+            <Text style={styles.likeCount}>{moment.likeCount}</Text>
+          </TouchableOpacity>
+        </View>
+
+        {moment.photoUrls.length > 1 && (
+          <FlatList
+            horizontal
+            data={moment.photoUrls}
+            keyExtractor={(uri, index) => `thumbnail-${uri}-${index}`}
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.thumbnailList}
+            renderItem={({ item, index }) => {
+              const active = index === activeIndex;
+              return (
+                <TouchableOpacity
+                  activeOpacity={0.85}
+                  onPress={() => jumpToPhoto(index)}
+                  style={[styles.thumbnailButton, active && styles.thumbnailButtonActive]}>
+                  <Image source={{ uri: item }} style={styles.thumbnail} resizeMode="cover" />
+                </TouchableOpacity>
+              );
+            }}
+          />
+        )}
+      </LinearGradient>
     </View>
   );
 }
 
-/* ─── SCREEN ────────────────────────────────────────────────── */
 export default function MomentsScreen() {
   const router = useRouter();
+  const { width } = useWindowDimensions();
   const { palette, isDark } = useTheme();
   const { session } = useAuth();
   const user = session?.user;
 
   const [moments, setMoments] = useState<MomentApi[]>([]);
-  const [filters, setFilters] = useState<ClassFilter[]>([]);
-  const [activeFilter, setActiveFilter] = useState<string>('All');
+  const [activeFilter, setActiveFilter] = useState('All');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [likedMoments, setLikedMoments] = useState<Map<string, boolean>>(new Map());
-
-  // Detail view: opened from a grid tile. `detailMode` switches the SAME
-  // modal between the post layout, the immersive full-bleed viewer, and the
-  // inline edit form — deliberately never stacking a second <Modal>, since
-  // two simultaneous top-level Modals are a known freeze source on Android.
   const [detailMoment, setDetailMoment] = useState<MomentApi | null>(null);
-  const [detailMode, setDetailMode] = useState<'post' | 'immersive' | 'editing'>('post');
-  const [immersiveIndex, setImmersiveIndex] = useState(0);
 
-  const [editTitle, setEditTitle] = useState('');
-  const [editCaption, setEditCaption] = useState('');
-  const [editSaving, setEditSaving] = useState(false);
+  const albumColumns = width >= 700 ? 4 : width >= 500 ? 3 : 2;
+  const albumGap = 12;
+  const albumWidth = (width - 32 - albumGap * (albumColumns - 1)) / albumColumns;
 
-  const viewerListRef = useRef<FlatList<string>>(null);
-
-  const bg = palette.background;
-  const txt = palette.text;
-  const sub = palette.textMuted;
+  const visibleMoments = useMemo(
+    () => moments.filter((moment) => moment.photoUrls.some(Boolean)),
+    [moments]
+  );
+  const filters = useMemo(() => buildFilters(visibleMoments), [visibleMoments]);
+  const filteredMoments = useMemo(
+    () =>
+      activeFilter === 'All'
+        ? visibleMoments
+        : visibleMoments.filter((moment) => classKey(moment) === activeFilter),
+    [activeFilter, visibleMoments]
+  );
+  const albumRows = useMemo(
+    () => buildAlbumRows(filteredMoments, albumColumns),
+    [albumColumns, filteredMoments]
+  );
+  const totalPhotos = useMemo(
+    () =>
+      filteredMoments.reduce((total, moment) => total + moment.photoUrls.filter(Boolean).length, 0),
+    [filteredMoments]
+  );
 
   const load = useCallback(async (isRefresh = false) => {
     if (isRefresh) setRefreshing(true);
     try {
-      const res = await momentsService.getMoments();
-      const data: MomentApi[] = res.data ?? [];
+      const response = await momentsService.getMoments();
+      const data = response.data ?? [];
       setMoments(data);
-      setFilters(buildFilters(data));
-      const likeMap = new Map<string, boolean>();
-      data.forEach((m) => likeMap.set(m.id, m.likedByMe));
-      setLikedMoments(likeMap);
-    } catch (e) {
-      console.error('Failed to load moments:', e);
+      setLikedMoments(new Map(data.map((moment) => [moment.id, moment.likedByMe])));
+    } catch (error) {
+      console.error('Failed to load moments:', error);
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
   }, []);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    load();
+  }, [load]);
 
   useEffect(() => {
-    if (detailMode === 'immersive' && viewerListRef.current) {
-      viewerListRef.current.scrollToIndex({ index: immersiveIndex, animated: false });
+    if (activeFilter !== 'All' && !filters.some((filter) => filter.key === activeFilter)) {
+      setActiveFilter('All');
     }
-  }, [detailMode]);
+  }, [activeFilter, filters]);
+
+  const colorFor = useCallback(
+    (moment: MomentApi) =>
+      filters.find((filter) => filter.key === classKey(moment))?.color ?? CLASS_COLORS[0],
+    [filters]
+  );
+
+  const openMoment = (moment: MomentApi) => {
+    setDetailMoment(moment);
+    prefetchImageUris(moment.photoUrls).catch(() => undefined);
+  };
+
+  const updateMomentEverywhere = (updated: MomentApi) => {
+    setMoments((current) => current.map((moment) => (moment.id === updated.id ? updated : moment)));
+    setDetailMoment(updated);
+  };
 
   const handleLike = async (momentId: string) => {
-    const current = likedMoments.get(momentId) ?? false;
-    setLikedMoments((prev) => new Map(prev).set(momentId, !current));
-    setMoments((prev) =>
-      prev.map((m) =>
-        m.id === momentId ? { ...m, likeCount: m.likeCount + (current ? -1 : 1) } : m,
-      ),
+    const wasLiked = likedMoments.get(momentId) ?? false;
+    const delta = wasLiked ? -1 : 1;
+
+    setLikedMoments((current) => new Map(current).set(momentId, !wasLiked));
+    setMoments((current) =>
+      current.map((moment) =>
+        moment.id === momentId
+          ? { ...moment, likeCount: Math.max(0, moment.likeCount + delta) }
+          : moment
+      )
     );
-    setDetailMoment((prev) =>
-      prev && prev.id === momentId
-        ? { ...prev, likeCount: prev.likeCount + (current ? -1 : 1) }
-        : prev,
+    setDetailMoment((current) =>
+      current?.id === momentId
+        ? { ...current, likeCount: Math.max(0, current.likeCount + delta) }
+        : current
     );
+
     try {
       await momentsService.toggleLike(momentId);
     } catch {
-      setLikedMoments((prev) => new Map(prev).set(momentId, current));
-      setMoments((prev) =>
-        prev.map((m) =>
-          m.id === momentId ? { ...m, likeCount: m.likeCount + (current ? 1 : -1) } : m,
-        ),
+      setLikedMoments((current) => new Map(current).set(momentId, wasLiked));
+      setMoments((current) =>
+        current.map((moment) =>
+          moment.id === momentId
+            ? { ...moment, likeCount: Math.max(0, moment.likeCount - delta) }
+            : moment
+        )
       );
+      setDetailMoment((current) =>
+        current?.id === momentId
+          ? { ...current, likeCount: Math.max(0, current.likeCount - delta) }
+          : current
+      );
+      Alert.alert('Could not update like', 'Please check your connection and try again.');
     }
   };
 
-  const openDetail = (moment: MomentApi) => {
-    setDetailMoment(moment);
-    setDetailMode('post');
-    setImmersiveIndex(0);
-  };
-
-  const closeDetail = () => setDetailMoment(null);
-
-  const filteredMoments =
-    activeFilter === 'All' ? moments : moments.filter((m) => classKey(m) === activeFilter);
-
-  const gridRows = useMemo(() => buildGridRows(filteredMoments), [filteredMoments]);
-
-  const colorFor = (m: MomentApi) => {
-    const key = classKey(m);
-    const f = filters.find((flt) => flt.key === key);
-    return f?.color ?? CLASS_COLORS[0];
-  };
-
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: bg }}>
+    <SafeAreaView style={[styles.screen, { backgroundColor: palette.background }]} edges={['top']}>
       <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
 
-      {/* Header */}
-      <View style={[s.header, { borderBottomColor: palette.border }]}>
-        <TouchableOpacity style={s.iconBtn} onPress={() => router.back()}>
-          <Ionicons name="arrow-back" size={18} color={txt} />
+      <View style={styles.header}>
+        <TouchableOpacity style={styles.headerIcon} onPress={() => router.back()}>
+          <Ionicons name="arrow-back" size={20} color={palette.text} />
         </TouchableOpacity>
-        <Text style={[s.headerTitle, { color: txt }]}>Moments</Text>
-        <View style={{ width: 36 }} />
+        <View style={styles.headerCopy}>
+          <Text style={[styles.headerTitle, { color: palette.text }]}>Moments</Text>
+          {!loading && (
+            <Text style={[styles.headerSubtitle, { color: palette.textMuted }]}>
+              {filteredMoments.length} {filteredMoments.length === 1 ? 'moment' : 'moments'} ·{' '}
+              {totalPhotos} {totalPhotos === 1 ? 'photo' : 'photos'}
+            </Text>
+          )}
+        </View>
+        <View style={styles.headerIcon} />
       </View>
 
-      {/* Class filter pills */}
       {filters.length > 1 && (
-        <View style={[s.filterWrap, { borderBottomColor: palette.border }]}>
+        <View style={[styles.filterBar, { borderBottomColor: palette.border }]}>
           <FlatList
             horizontal
-            data={[{ key: 'All', label: 'All', color: '#005EC4' } as ClassFilter, ...filters]}
-            keyExtractor={(f) => f.key}
+            data={[{ key: 'All', label: 'All moments', color: '#005EC4' }, ...filters]}
+            keyExtractor={(filter) => filter.key}
             showsHorizontalScrollIndicator={false}
-            contentContainerStyle={{ paddingHorizontal: 16, gap: 8 }}
+            contentContainerStyle={styles.filterContent}
             renderItem={({ item }) => {
-              const active = activeFilter === item.key;
+              const active = item.key === activeFilter;
               return (
                 <TouchableOpacity
-                  activeOpacity={0.78}
+                  activeOpacity={0.8}
                   onPress={() => setActiveFilter(item.key)}
                   style={[
-                    s.filterChip,
+                    styles.filterChip,
                     {
                       backgroundColor: active
                         ? item.color
                         : isDark
-                          ? 'rgba(255,255,255,0.07)'
-                          : 'rgba(0,0,0,0.05)',
+                          ? 'rgba(255,255,255,0.08)'
+                          : '#F1F3F4',
                     },
                   ]}>
-                  <Text style={[s.filterChipTxt, { color: active ? 'white' : sub }]}>
+                  <Text
+                    style={[styles.filterText, { color: active ? 'white' : palette.textMuted }]}>
                     {item.label}
                   </Text>
                 </TouchableOpacity>
@@ -454,395 +737,381 @@ export default function MomentsScreen() {
       )}
 
       {loading ? (
-        <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
-          <ActivityIndicator size="large" color="#005EC4" />
+        <View style={styles.centered}>
+          <ActivityIndicator size="large" color="#4285F4" />
         </View>
-      ) : filteredMoments.length === 0 ? (
-        <View style={{ flex: 1, alignItems: 'center', paddingTop: 80, gap: 12 }}>
-          <View style={[s.emptyIcon, { backgroundColor: isDark ? '#1F2937' : '#F1F5F9' }]}>
-            <Ionicons name="images-outline" size={30} color={sub} />
+      ) : totalPhotos === 0 ? (
+        <View style={styles.emptyState}>
+          <View style={[styles.emptyIcon, { backgroundColor: isDark ? '#1F2937' : '#F1F3F4' }]}>
+            <Ionicons name="images-outline" size={32} color={palette.textMuted} />
           </View>
-          <Text style={[s.emptyTitle, { color: txt }]}>No moments yet</Text>
-          <Text style={[s.emptySub, { color: sub }]}>
-            Teachers will post class photos and activities here.
+          <Text style={[styles.emptyTitle, { color: palette.text }]}>No moments yet</Text>
+          <Text style={[styles.emptyBody, { color: palette.textMuted }]}>
+            Photos from classes, activities, and school events will appear here.
           </Text>
         </View>
       ) : (
         <FlatList
-          data={gridRows}
+          data={albumRows}
           keyExtractor={(row) => row.key}
           showsVerticalScrollIndicator={false}
-          contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 40 }}
+          removeClippedSubviews={Platform.OS === 'android'}
+          initialNumToRender={8}
+          windowSize={7}
+          contentContainerStyle={styles.galleryContent}
           refreshControl={
-            <RefreshControl refreshing={refreshing} onRefresh={() => load(true)} tintColor="#005EC4" />
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => load(true)}
+              tintColor="#4285F4"
+              colors={['#4285F4']}
+            />
           }
           renderItem={({ item }) => {
             if (item.type === 'header') {
-              return <Text style={[s.dateHeader, { color: txt }]}>{item.label}</Text>;
+              return (
+                <View style={styles.dateRow}>
+                  <Text style={[styles.dateTitle, { color: palette.text }]}>{item.label}</Text>
+                  <Text style={[styles.dateCount, { color: palette.textMuted }]}>
+                    {item.albumCount} {item.albumCount === 1 ? 'moment' : 'moments'}
+                  </Text>
+                </View>
+              );
             }
+
             return (
-              <View style={{ flexDirection: 'row', gap: GRID_GAP, marginBottom: GRID_GAP }}>
-                {item.items.map((m) => (
-                  <CollectionTile key={m.id} moment={m} color={colorFor(m)} onPress={() => openDetail(m)} />
+              <View style={[styles.albumRow, { gap: albumGap }]}>
+                {item.moments.map((moment) => (
+                  <AlbumCard
+                    key={moment.id}
+                    moment={moment}
+                    width={albumWidth}
+                    palette={palette}
+                    onPress={() => openMoment(moment)}
+                  />
                 ))}
-                {item.items.length === 1 && <View style={{ width: TILE_W }} />}
               </View>
             );
           }}
         />
       )}
 
-      {/* Detail view: post / immersive viewer / edit — one Modal, three modes */}
       <Modal
         visible={!!detailMoment}
-        animationType="slide"
+        animationType="fade"
+        presentationStyle="fullScreen"
         statusBarTranslucent
-        onRequestClose={closeDetail}>
-        {detailMoment && detailMode === 'immersive' && (
-          <>
-            <StatusBar barStyle="light-content" />
-            <View style={s.modalBg}>
-              <TouchableOpacity style={s.modalClose} onPress={() => setDetailMode('post')}>
-                <Ionicons name="chevron-down" size={22} color="white" />
-              </TouchableOpacity>
-
-              {detailMoment.photoUrls.length > 1 && (
-                <View style={s.modalCounter}>
-                  <Text style={s.modalCounterTxt}>
-                    {immersiveIndex + 1} / {detailMoment.photoUrls.length}
-                  </Text>
-                </View>
-              )}
-
-              <FlatList
-                ref={viewerListRef}
-                data={detailMoment.photoUrls}
-                horizontal
-                pagingEnabled
-                showsHorizontalScrollIndicator={false}
-                keyExtractor={(uri, i) => `${uri}-${i}`}
-                initialScrollIndex={immersiveIndex}
-                getItemLayout={(_, index) => ({ length: SW, offset: SW * index, index })}
-                onMomentumScrollEnd={(e) => {
-                  setImmersiveIndex(Math.round(e.nativeEvent.contentOffset.x / SW));
-                }}
-                renderItem={({ item }) => (
-                  <View style={{ width: SW, flex: 1, justifyContent: 'center' }}>
-                    <Image source={{ uri: item }} style={s.previewImg} resizeMode="contain" />
-                  </View>
-                )}
-                style={StyleSheet.absoluteFill}
-              />
-
-              <LinearGradient
-                colors={['transparent', 'rgba(0,0,0,0.82)']}
-                style={s.previewBar}
-                pointerEvents="box-none">
-                <View style={s.previewBarLeft}>
-                  <View style={s.previewAlbumRow}>
-                    <View style={[s.previewAlbumDot, { backgroundColor: colorFor(detailMoment) }]} />
-                    <Text style={s.previewAlbumName}>{detailMoment.classLabel ?? 'School'}</Text>
-                  </View>
-                  <Text style={s.previewTitle}>{detailMoment.title}</Text>
-                  {!!detailMoment.caption && (
-                    <Text style={s.previewCaption}>{detailMoment.caption}</Text>
-                  )}
-                  <View style={s.previewMetaRow}>
-                    <Ionicons name="time-outline" size={11} color="rgba(255,255,255,0.5)" />
-                    <Text style={s.previewTime}> {timeAgo(detailMoment.createdAt)}</Text>
-                    <View style={s.previewTag}>
-                      <Text style={s.previewTagTxt}>{detailMoment.teacher.name}</Text>
-                    </View>
-                  </View>
-                </View>
-                <TouchableOpacity style={s.previewLikeBtn} onPress={() => handleLike(detailMoment.id)}>
-                  <Ionicons
-                    name={likedMoments.get(detailMoment.id) ? 'heart' : 'heart-outline'}
-                    size={24}
-                    color={likedMoments.get(detailMoment.id) ? '#EF4444' : 'white'}
-                  />
-                </TouchableOpacity>
-              </LinearGradient>
-            </View>
-          </>
-        )}
-
-        {detailMoment && detailMode === 'editing' && (
-          <SafeAreaView style={{ flex: 1, backgroundColor: bg }}>
-            <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
-            <View style={[s.detailTopBar, { borderBottomColor: palette.border }]}>
-              <TouchableOpacity onPress={() => setDetailMode('post')} hitSlop={10}>
-                <Text style={[s.editCancelTxt, { color: sub }]}>Cancel</Text>
-              </TouchableOpacity>
-              <Text style={[s.editSheetTitle, { color: txt }]}>Edit Moment</Text>
-              <View style={{ width: 50 }} />
-            </View>
-            <View style={{ padding: 20 }}>
-              <Text style={[s.editFieldLabel, { color: sub }]}>Title</Text>
-              <TextInput
-                style={[s.editInput, { borderColor: palette.border, color: txt }]}
-                value={editTitle}
-                onChangeText={setEditTitle}
-                placeholder="Moment title"
-                placeholderTextColor={sub}
-              />
-
-              <Text style={[s.editFieldLabel, { color: sub }]}>Caption</Text>
-              <TextInput
-                style={[s.editInput, s.editInputMulti, { borderColor: palette.border, color: txt }]}
-                value={editCaption}
-                onChangeText={setEditCaption}
-                placeholder="Add a caption (optional)"
-                placeholderTextColor={sub}
-                multiline
-                numberOfLines={3}
-              />
-
-              <TouchableOpacity
-                style={[s.editBtn, { backgroundColor: '#005EC4', opacity: editSaving ? 0.6 : 1 }]}
-                disabled={editSaving || !editTitle.trim()}
-                onPress={async () => {
-                  if (!detailMoment) return;
-                  setEditSaving(true);
-                  try {
-                    const updated = await momentsService.updateMoment(detailMoment.id, {
-                      title: editTitle.trim(),
-                      caption: editCaption.trim() || undefined,
-                    });
-                    setDetailMoment(updated.data ?? detailMoment);
-                    await load(false);
-                    setDetailMode('post');
-                  } catch {
-                    Alert.alert('Error', 'Failed to save changes.');
-                  } finally {
-                    setEditSaving(false);
-                  }
-                }}>
-                <Text style={[s.editBtnTxt, { color: 'white' }]}>
-                  {editSaving ? 'Saving…' : 'Save changes'}
-                </Text>
-              </TouchableOpacity>
-            </View>
-          </SafeAreaView>
-        )}
-
-        {detailMoment && detailMode === 'post' && (
-          <SafeAreaView style={{ flex: 1, backgroundColor: bg }}>
-            <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
-            <View style={[s.detailTopBar, { borderBottomColor: palette.border }]}>
-              <TouchableOpacity onPress={closeDetail} hitSlop={10}>
-                <Ionicons name="close" size={22} color={txt} />
-              </TouchableOpacity>
-              <Text style={[s.detailTopTitle, { color: txt }]} numberOfLines={1}>
-                {detailMoment.title}
-              </Text>
-              <View style={{ width: 22 }} />
-            </View>
-
-            <ScrollView showsVerticalScrollIndicator={false}>
-              {(() => {
-                const isOwner =
-                  user?.id === detailMoment.teacherId ||
-                  user?.role === 'ADMIN' ||
-                  user?.role === 'SUPER_ADMIN';
-                const liked = likedMoments.get(detailMoment.id) ?? false;
-                const caption = detailMoment.caption ?? '';
-                return (
-                  <PostBody
-                    moment={detailMoment}
-                    color={colorFor(detailMoment)}
-                    liked={liked}
-                    isOwner={isOwner}
-                    caption={caption}
-                    palette={palette}
-                    onLike={() => handleLike(detailMoment.id)}
-                    onOpenViewer={(index) => {
-                      setImmersiveIndex(index);
-                      setDetailMode('immersive');
-                    }}
-                    onEdit={() => {
-                      setEditTitle(detailMoment.title);
-                      setEditCaption(detailMoment.caption ?? '');
-                      setDetailMode('editing');
-                    }}
-                    onDelete={() => {
-                      Alert.alert('Delete Moment', 'Delete this moment? This cannot be undone.', [
-                        { text: 'Cancel', style: 'cancel' },
-                        {
-                          text: 'Delete',
-                          style: 'destructive',
-                          onPress: async () => {
-                            try {
-                              await momentsService.deleteMoment(detailMoment.id);
-                              closeDetail();
-                              load(false);
-                            } catch {
-                              Alert.alert('Error', 'Could not delete moment.');
-                            }
-                          },
-                        },
-                      ]);
-                    }}
-                  />
+        navigationBarTranslucent
+        onRequestClose={() => setDetailMoment(null)}>
+        <SafeAreaProvider>
+          {detailMoment && (
+            <MomentViewer
+              key={detailMoment.id}
+              moment={detailMoment}
+              initialIndex={0}
+              liked={likedMoments.get(detailMoment.id) ?? false}
+              color={colorFor(detailMoment)}
+              palette={palette}
+              isDark={isDark}
+              isOwner={
+                user?.id === detailMoment.teacherId ||
+                user?.role === 'ADMIN' ||
+                user?.role === 'SUPER_ADMIN'
+              }
+              onClose={() => setDetailMoment(null)}
+              onLike={() => handleLike(detailMoment.id)}
+              onEdit={async (title, caption) => {
+                try {
+                  const response = await momentsService.updateMoment(detailMoment.id, {
+                    title,
+                    caption: caption || undefined,
+                  });
+                  updateMomentEverywhere(
+                    response.data ?? { ...detailMoment, title, caption: caption || null }
+                  );
+                } catch {
+                  Alert.alert(
+                    'Could not save changes',
+                    'Please check your connection and try again.'
+                  );
+                  throw new Error('Moment update failed');
+                }
+              }}
+              onDelete={() => {
+                Alert.alert(
+                  'Delete moment',
+                  'This will permanently remove the moment and its photos.',
+                  [
+                    { text: 'Cancel', style: 'cancel' },
+                    {
+                      text: 'Delete',
+                      style: 'destructive',
+                      onPress: async () => {
+                        try {
+                          await momentsService.deleteMoment(detailMoment.id);
+                          setMoments((current) =>
+                            current.filter((moment) => moment.id !== detailMoment.id)
+                          );
+                          setDetailMoment(null);
+                        } catch {
+                          Alert.alert('Could not delete moment', 'Please try again.');
+                        }
+                      },
+                    },
+                  ]
                 );
-              })()}
-            </ScrollView>
-          </SafeAreaView>
-        )}
+              }}
+            />
+          )}
+        </SafeAreaProvider>
       </Modal>
     </SafeAreaView>
   );
 }
 
-/* ─── Post body (header + media + caption/like, shown inside detail) ── */
-function PostBody({
-  moment,
-  color,
-  liked,
-  isOwner,
-  caption,
-  palette,
-  onLike,
-  onOpenViewer,
-  onEdit,
-  onDelete,
-}: {
-  moment: MomentApi;
-  color: string;
-  liked: boolean;
-  isOwner: boolean;
-  caption: string;
-  palette: any;
-  onLike: () => void;
-  onOpenViewer: (index: number) => void;
-  onEdit: () => void;
-  onDelete: () => void;
-}) {
-  return (
-    <View>
-      <PostHeader moment={moment} color={color} isOwner={isOwner} onEdit={onEdit} onDelete={onDelete} palette={palette} />
-      <PostMedia photoUrls={moment.photoUrls} liked={liked} onLike={onLike} onOpenViewer={onOpenViewer} />
-
-      <View style={pc.actionsRow}>
-        <TouchableOpacity hitSlop={8} onPress={onLike}>
-          <Ionicons name={liked ? 'heart' : 'heart-outline'} size={26} color={liked ? '#EF4444' : palette.text} />
-        </TouchableOpacity>
-      </View>
-
-      <View style={pc.body}>
-        <Text style={[pc.likeCount, { color: palette.text }]}>
-          {moment.likeCount} {moment.likeCount === 1 ? 'like' : 'likes'}
-        </Text>
-        {!!caption && (
-          <Text style={[pc.caption, { color: palette.textMuted }]}>{caption}</Text>
-        )}
-      </View>
-    </View>
-  );
-}
-
-/* ─── Styles ────────────────────────────────────────────────── */
-const gt = StyleSheet.create({
-  peekLayer: { position: 'absolute', borderRadius: 14 },
-  grad: { position: 'absolute', bottom: 0, left: 0, right: 0, height: '55%', borderBottomLeftRadius: 14, borderBottomRightRadius: 14 },
-  countBadge: {
-    position: 'absolute', top: 8, right: 8,
-    flexDirection: 'row', alignItems: 'center', gap: 3,
-    backgroundColor: 'rgba(0,0,0,0.45)', borderRadius: 999, paddingHorizontal: 7, paddingVertical: 3,
+const styles = StyleSheet.create({
+  flex: { flex: 1 },
+  screen: { flex: 1 },
+  centered: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  header: {
+    minHeight: 62,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
   },
-  countTxt: { color: 'white', fontSize: 10, fontFamily: 'NunitoBold' },
-  labelWrap: { position: 'absolute', bottom: 8, left: 10, right: 10 },
-  title: { color: 'white', fontSize: 13, fontFamily: 'NunitoBold' },
-  sub: { color: 'rgba(255,255,255,0.7)', fontSize: 10, marginTop: 1 },
-});
-
-const ph = StyleSheet.create({
-  row: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, paddingVertical: 10 },
-  avatar: { width: 36, height: 36, borderRadius: 18 },
-  avatarFallback: { alignItems: 'center', justifyContent: 'center' },
-  avatarInitial: { fontSize: 14, fontFamily: 'NunitoBold' },
-  teacherName: { fontSize: 13, fontFamily: 'NunitoBold' },
-  dot: { width: 2.5, height: 2.5, borderRadius: 1.25, backgroundColor: '#94A3B8' },
-  time: { fontSize: 11, fontFamily: 'Nunito' },
-  classPill: {
+  headerIcon: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerCopy: { flex: 1, alignItems: 'center' },
+  headerTitle: {
+    fontFamily: 'Cabinet-Bold',
+    fontSize: 23,
+    letterSpacing: -0.35,
+  },
+  headerSubtitle: { fontFamily: 'Nunito', fontSize: 11, marginTop: -1 },
+  filterBar: { paddingBottom: 10 },
+  filterContent: { paddingHorizontal: 16, gap: 8 },
+  filterChip: { borderRadius: 18, paddingHorizontal: 14, paddingVertical: 7 },
+  filterText: { fontFamily: 'NunitoSemiBold', fontSize: 12 },
+  galleryContent: { paddingBottom: 36 },
+  dateRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingTop: 22,
+    paddingBottom: 10,
+  },
+  dateTitle: { fontFamily: 'NunitoBold', fontSize: 15 },
+  dateCount: { fontFamily: 'Nunito', fontSize: 11 },
+  albumRow: { flexDirection: 'row', paddingHorizontal: 16, marginBottom: 18 },
+  albumPreview: { width: '100%', borderRadius: 14, overflow: 'hidden' },
+  albumPreviewImage: { position: 'absolute', borderWidth: 0.5, borderColor: 'rgba(0,0,0,0.08)' },
+  albumCountBadge: {
+    position: 'absolute',
+    top: 8,
+    right: 8,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    borderRadius: 999,
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    marginTop: 3,
+    borderRadius: 14,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    backgroundColor: 'rgba(0,0,0,0.56)',
   },
-  classDot: { width: 5, height: 5, borderRadius: 2.5 },
-  classTxt: { fontSize: 10, fontFamily: 'NunitoBold' },
-  moreBtn: { padding: 4 },
-});
-
-const pm = StyleSheet.create({
-  dotsRow: {
-    position: 'absolute',
-    bottom: 10,
-    left: 0,
-    right: 0,
-    flexDirection: 'row',
+  albumCountText: { color: 'white', fontFamily: 'NunitoBold', fontSize: 11 },
+  albumTitle: { fontFamily: 'NunitoSemiBold', fontSize: 14, marginTop: 8 },
+  albumSubtitle: { fontFamily: 'Nunito', fontSize: 11, marginTop: 1 },
+  galleryImage: { width: '100%', height: '100%', backgroundColor: '#DADCE0' },
+  emptyState: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 36 },
+  emptyIcon: {
+    width: 68,
+    height: 68,
+    borderRadius: 24,
+    alignItems: 'center',
     justifyContent: 'center',
-    gap: 5,
+    marginBottom: 16,
   },
-  dot: { width: 5, height: 5, borderRadius: 2.5, backgroundColor: 'rgba(255,255,255,0.4)' },
-  dotActive: { backgroundColor: 'white', width: 14 },
-  heartBurst: {
-    ...StyleSheet.absoluteFillObject,
+  emptyTitle: { fontFamily: 'NunitoBold', fontSize: 18, marginBottom: 6 },
+  emptyBody: { fontFamily: 'Nunito', fontSize: 13, lineHeight: 19, textAlign: 'center' },
+
+  albumScreen: { flex: 1 },
+  albumHeader: {
+    minHeight: 56,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 8,
+  },
+  albumHeaderButton: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
   },
-});
+  albumHeaderTitle: {
+    flex: 1,
+    textAlign: 'center',
+    fontFamily: 'NunitoSemiBold',
+    fontSize: 15,
+  },
+  albumGridContent: { paddingHorizontal: 16, paddingBottom: 28 },
+  albumDetails: { paddingTop: 22, paddingBottom: 14 },
+  albumDetailsTopRow: { flexDirection: 'row', alignItems: 'flex-start' },
+  albumDetailsCopy: { flex: 1, paddingRight: 16 },
+  albumDetailTitle: {
+    fontFamily: 'Cabinet-Bold',
+    fontSize: 26,
+    lineHeight: 31,
+    letterSpacing: -0.45,
+  },
+  albumDetailDate: { fontFamily: 'Nunito', fontSize: 12, marginTop: 3 },
+  albumLikeButton: {
+    minWidth: 54,
+    height: 44,
+    borderRadius: 22,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    paddingHorizontal: 11,
+  },
+  albumLikeCount: { fontFamily: 'NunitoSemiBold', fontSize: 12 },
+  albumDetailCaption: { fontFamily: 'Nunito', fontSize: 14, lineHeight: 20, marginTop: 12 },
+  albumAttributionRow: { flexDirection: 'row', alignItems: 'center', marginTop: 18 },
+  albumAvatar: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  albumAvatarText: { fontFamily: 'NunitoBold', fontSize: 14 },
+  albumAttributionCopy: { flex: 1, marginLeft: 10 },
+  albumTeacher: { fontFamily: 'NunitoSemiBold', fontSize: 13 },
+  albumClassRow: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 1 },
+  albumClassText: { fontFamily: 'Nunito', fontSize: 11 },
+  albumPhotosLabel: { fontFamily: 'NunitoBold', fontSize: 15, marginTop: 24 },
 
-const pc = StyleSheet.create({
-  actionsRow: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, paddingTop: 10 },
-  body: { paddingHorizontal: 14, paddingTop: 6, paddingBottom: 20, gap: 2 },
-  likeCount: { fontSize: 13, fontFamily: 'NunitoBold', marginBottom: 4 },
-  caption: { fontSize: 14, lineHeight: 20, fontFamily: 'Nunito' },
-});
+  viewerScreen: { flex: 1, backgroundColor: '#000' },
+  viewerTopShade: { position: 'absolute', top: 0, left: 0, right: 0 },
+  viewerHeader: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+  },
+  viewerIconButton: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  viewerHeaderText: { flex: 1, alignItems: 'center', paddingHorizontal: 8 },
+  viewerHeaderTitle: { color: 'white', fontFamily: 'NunitoSemiBold', fontSize: 14 },
+  viewerCounter: { color: 'rgba(255,255,255,0.68)', fontFamily: 'Nunito', fontSize: 11 },
+  viewerDetails: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    paddingTop: 72,
+    paddingHorizontal: 16,
+  },
+  viewerMetaRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 7 },
+  classChip: {
+    maxWidth: '55%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    borderRadius: 12,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+  },
+  classDot: { width: 6, height: 6, borderRadius: 3 },
+  classChipText: { color: 'white', fontFamily: 'NunitoSemiBold', fontSize: 11 },
+  viewerDate: { color: 'rgba(255,255,255,0.66)', fontFamily: 'Nunito', fontSize: 11 },
+  viewerTitleRow: { flexDirection: 'row', alignItems: 'flex-end' },
+  viewerCopy: { flex: 1, paddingRight: 16 },
+  viewerTitle: { color: 'white', fontFamily: 'NunitoBold', fontSize: 18, lineHeight: 23 },
+  viewerCaption: {
+    color: 'rgba(255,255,255,0.82)',
+    fontFamily: 'Nunito',
+    fontSize: 13,
+    lineHeight: 18,
+    marginTop: 3,
+  },
+  viewerAuthor: {
+    color: 'rgba(255,255,255,0.58)',
+    fontFamily: 'Nunito',
+    fontSize: 11,
+    marginTop: 5,
+  },
+  likeButton: {
+    minWidth: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 4,
+  },
+  likeCount: { color: 'white', fontFamily: 'NunitoSemiBold', fontSize: 11, marginTop: 1 },
+  thumbnailList: { gap: 7, paddingTop: 13, paddingRight: 16 },
+  thumbnailButton: {
+    width: 54,
+    height: 54,
+    borderRadius: 8,
+    overflow: 'hidden',
+    borderWidth: 2,
+    borderColor: 'transparent',
+    opacity: 0.68,
+  },
+  thumbnailButtonActive: { borderColor: 'white', opacity: 1 },
+  thumbnail: { width: '100%', height: '100%' },
 
-const s = StyleSheet.create({
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 10, borderBottomWidth: StyleSheet.hairlineWidth },
-  headerTitle: { fontSize: 24, fontWeight: '700', letterSpacing: -0.3, fontFamily: 'Cabinet-Bold' },
-  iconBtn: { width: 36, height: 36, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
-  filterWrap: { paddingVertical: 10, borderBottomWidth: StyleSheet.hairlineWidth },
-  filterChip: { borderRadius: 999, paddingHorizontal: 14, paddingVertical: 7 },
-  filterChipTxt: { fontSize: 12, fontFamily: 'NunitoBold' },
-  dateHeader: { fontSize: 15, fontFamily: 'Cabinet-Bold', marginTop: 20, marginBottom: 12 },
-  emptyIcon: { width: 64, height: 64, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
-  emptyTitle: { fontSize: 17, fontWeight: '700' },
-  emptySub: { fontSize: 13, textAlign: 'center', maxWidth: 260, lineHeight: 19 },
-
-  detailTopBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 12, borderBottomWidth: StyleSheet.hairlineWidth },
-  detailTopTitle: { flex: 1, textAlign: 'center', fontSize: 15, fontFamily: 'NunitoBold', marginHorizontal: 10 },
-
-  modalBg: { flex: 1, backgroundColor: 'rgba(0,0,0,0.96)', justifyContent: 'center' },
-  modalClose: { position: 'absolute', top: 52, left: 16, zIndex: 10, backgroundColor: 'rgba(255,255,255,0.12)', borderRadius: 20, padding: 8 },
-  modalCounter: { position: 'absolute', top: 56, alignSelf: 'center', zIndex: 10, backgroundColor: 'rgba(255,255,255,0.12)', borderRadius: 20, paddingHorizontal: 12, paddingVertical: 5 },
-  modalCounterTxt: { color: 'white', fontSize: 13, fontWeight: '500' },
-  previewImg: { width: SW, height: SW * 1.1, alignSelf: 'center' },
-  previewBar: { position: 'absolute', bottom: 0, left: 0, right: 0, paddingTop: 48, paddingBottom: 44, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'flex-end' },
-  previewBarLeft: { flex: 1, gap: 4 },
-  previewAlbumRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  previewAlbumDot: { width: 8, height: 8, borderRadius: 4 },
-  previewAlbumName: { color: 'rgba(255,255,255,0.7)', fontSize: 12, fontWeight: '600' },
-  previewTitle: { color: 'white', fontSize: 16, fontWeight: '700', fontFamily: 'NunitoBold', lineHeight: 22, marginTop: 2 },
-  previewCaption: { color: 'rgba(255,255,255,0.75)', fontSize: 13, lineHeight: 18, marginTop: 2 },
-  previewMetaRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  previewTime: { color: 'rgba(255,255,255,0.5)', fontSize: 11 },
-  previewTag: { backgroundColor: 'rgba(255,255,255,0.15)', borderRadius: 10, paddingHorizontal: 8, paddingVertical: 2 },
-  previewTagTxt: { color: 'rgba(255,255,255,0.8)', fontSize: 11, fontWeight: '600' },
-  previewLikeBtn: { marginLeft: 16, padding: 4 },
-
-  // Edit form
-  editCancelTxt: { fontFamily: 'Nunito', fontSize: 14, width: 50 },
-  editSheetTitle: { fontFamily: 'Cabinet-Bold', fontSize: 16 },
-  editFieldLabel: { fontFamily: 'NunitoSemiBold', fontSize: 12, textTransform: 'uppercase', letterSpacing: 0.4, marginBottom: 6 },
-  editInput: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 10, paddingHorizontal: 14, paddingVertical: 10, fontFamily: 'Nunito', fontSize: 14, marginBottom: 16 },
-  editInputMulti: { height: 80, textAlignVertical: 'top' },
-  editBtn: { borderRadius: 10, paddingVertical: 12, alignItems: 'center', marginTop: 4 },
-  editBtnTxt: { fontFamily: 'NunitoBold', fontSize: 14 },
+  editScreen: { flex: 1 },
+  editHeader: {
+    minHeight: 56,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+  },
+  editCancel: { width: 64, fontFamily: 'Nunito', fontSize: 14 },
+  editHeaderTitle: { fontFamily: 'NunitoBold', fontSize: 16 },
+  editHeaderSpacer: { width: 64 },
+  editForm: { padding: 20 },
+  fieldLabel: {
+    fontFamily: 'NunitoSemiBold',
+    fontSize: 11,
+    letterSpacing: 0.4,
+    textTransform: 'uppercase',
+    marginBottom: 7,
+  },
+  input: {
+    minHeight: 48,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    fontFamily: 'Nunito',
+    fontSize: 14,
+    marginBottom: 18,
+  },
+  captionInput: { minHeight: 110, textAlignVertical: 'top' },
+  saveButton: {
+    minHeight: 48,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#4285F4',
+  },
+  saveButtonText: { color: 'white', fontFamily: 'NunitoBold', fontSize: 14 },
 });

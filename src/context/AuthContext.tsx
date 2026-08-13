@@ -10,8 +10,10 @@ import {
 } from 'react';
 import { useStorageState } from '@/lib/useStorageState';
 import { AuthService } from '@/api/services/auth.service';
+import { apiClient } from '@/api/client';
 import type { User } from '@/types/api';
 import * as SecureStore from 'expo-secure-store';
+import { isRoleAllowedInApp, APP_UNSUPPORTED_ROLE_MESSAGE } from '@/lib/roleAccess';
 
 type Session = {
   token: string;
@@ -255,6 +257,16 @@ export function AuthProvider({ children }: PropsWithChildren) {
     }
   }, [setToken]);
 
+  // The API client force-clears storage (and navigates to /login) when a
+  // refresh token is genuinely rejected. Mirror that here so `session`
+  // doesn't stay stale/truthy after storage has already been wiped.
+  useEffect(() => {
+    return apiClient.onUnauthorized(() => {
+      setUser(null);
+      setToken(null);
+    });
+  }, [setToken]);
+
   const loginWithRememberedAccount = useCallback(
     async (accountId: string) => {
       const savedSession = rememberedSessions[accountId];
@@ -262,15 +274,9 @@ export function AuthProvider({ children }: PropsWithChildren) {
         throw new Error('Saved login details are unavailable for this account.');
       }
 
+      let userData: User;
       try {
-        const userData = await AuthService.signIn(savedSession.identifier, savedSession.password);
-        const storedToken = await AuthService.getToken();
-        setUser(userData);
-        setToken(storedToken);
-        await rememberSignedInAccount(userData, true, {
-          identifier: savedSession.identifier,
-          password: savedSession.password,
-        });
+        userData = await AuthService.signIn(savedSession.identifier, savedSession.password);
       } catch {
         setRememberedSessions((prev) => {
           const next = { ...prev };
@@ -287,6 +293,22 @@ export function AuthProvider({ children }: PropsWithChildren) {
         });
         throw new Error('Saved login is no longer valid. Please sign in once to re-save details.');
       }
+
+      // The credentials themselves were fine — this is a role-eligibility
+      // rejection, not a stale-password situation, so the saved login
+      // details stay intact and the real reason is surfaced as-is.
+      if (!isRoleAllowedInApp(userData.role, userData.staffRole)) {
+        await AuthService.signOut().catch(() => {});
+        throw new Error(APP_UNSUPPORTED_ROLE_MESSAGE);
+      }
+
+      const storedToken = await AuthService.getToken();
+      setUser(userData);
+      setToken(storedToken);
+      await rememberSignedInAccount(userData, true, {
+        identifier: savedSession.identifier,
+        password: savedSession.password,
+      });
     },
     [
       rememberedSessions,
@@ -356,6 +378,15 @@ export function AuthProvider({ children }: PropsWithChildren) {
   const signIn = useCallback(async (identifier: string, password: string, options?: SignInOptions) => {
     try {
       const userData = await AuthService.signIn(identifier, password);
+
+      // This app is intentionally scoped to a subset of roles (see
+      // roleAccess.ts) — reject and fully undo the sign-in for anyone
+      // else, rather than leaving them stuck on a blank/broken route.
+      if (!isRoleAllowedInApp(userData.role, userData.staffRole)) {
+        await AuthService.signOut().catch(() => {});
+        throw new Error(APP_UNSUPPORTED_ROLE_MESSAGE);
+      }
+
       setUser(userData);
       const storedToken = await AuthService.getToken();
       setToken(storedToken);

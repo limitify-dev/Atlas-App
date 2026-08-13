@@ -13,6 +13,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '@/context/ThemeContext';
+import RichAnnouncementText from '@/components/ui/RichAnnouncementText';
 
 const { width } = Dimensions.get('window');
 
@@ -59,7 +60,7 @@ export default function AnnouncementDetail() {
       return;
     }
     if (params.ctaType === 'CHAT_TEACHER') {
-      router.push('/(dm-modal)/contacts' as any);
+      router.push('/(staff-modal)/contacts' as any);
       return;
     }
     if (params.ctaType === 'CONSULTATION_DAY' || params.ctaType === 'ACADEMICS_CONSULTATION') {
@@ -109,7 +110,9 @@ export default function AnnouncementDetail() {
         style={styles.scroll}
         contentContainerStyle={{ paddingBottom: hasCta ? 80 : insets.bottom + 24 }}
         showsVerticalScrollIndicator={false}>
-        <Text style={[styles.body, { color: palette.text }]}>{params.content || ''}</Text>
+        <View style={styles.bodyWrap}>
+          <RichAnnouncementText html={params.content || ''} color={palette.text} />
+        </View>
       </ScrollView>
 
       {/* ── CTA ── */}
@@ -158,12 +161,12 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   ribbonTime: {
-    fontFamily: 'NunitoSans_400Regular',
+    fontFamily: 'Nunito',
     fontSize: 12,
     color: 'rgba(255,255,255,0.6)',
   },
   ribbonTitle: {
-    fontFamily: 'NunitoSans_900Black',
+    fontFamily: 'NunitoBlack',
     fontSize: 26,
     lineHeight: 32,
     color: '#fff',
@@ -176,7 +179,7 @@ const styles = StyleSheet.create({
     marginTop: 14,
   },
   ribbonAccentText: {
-    fontFamily: 'NunitoSans_700Bold',
+    fontFamily: 'NunitoBold',
     fontSize: 11,
     color: 'rgba(255,255,255,0.55)',
     letterSpacing: 0.5,
@@ -185,10 +188,7 @@ const styles = StyleSheet.create({
   scroll: {
     flex: 1,
   },
-  body: {
-    fontFamily: 'NunitoSans_400Regular',
-    fontSize: 15,
-    lineHeight: 26,
+  bodyWrap: {
     paddingHorizontal: 20,
     paddingTop: 24,
   },
@@ -207,7 +207,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   ctaBtnText: {
-    fontFamily: 'NunitoSans_700Bold',
+    fontFamily: 'NunitoBold',
     fontSize: 14,
     color: '#fff',
     textTransform: 'uppercase',

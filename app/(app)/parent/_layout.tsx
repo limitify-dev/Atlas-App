@@ -18,13 +18,19 @@ import * as Haptics from 'expo-haptics';
 import { useQuery } from '@tanstack/react-query';
 import { chatService } from '@/api/services/chat.service';
 import { useTheme } from '@/context/ThemeContext';
+import { useAuth } from '@/context/AuthContext';
+import { chatQueryKeys } from '@/api/queryKeys/chat';
 
 const SWIPE_TABS = ['index', 'financials', 'academics', 'communication'] as const;
-type SwipeTab = typeof SWIPE_TABS[number];
+type SwipeTab = (typeof SWIPE_TABS)[number];
 
 const HIDE_SWIPE_ROUTES = new Set([
-  'notifications', 'announcement-detail', 'moments',
-  'events', 'feedback', 'announcements-list',
+  'notifications',
+  'announcement-detail',
+  'moments',
+  'events',
+  'feedback',
+  'announcements-list',
 ]);
 
 const { width } = Dimensions.get('window');
@@ -51,12 +57,14 @@ export default function ParentLayout() {
   const router = useRouter();
   const middleScale = useRef(new Animated.Value(1)).current;
   const { palette, isDark } = useTheme();
+  const { session } = useAuth();
   const [showMore, setShowMore] = useState(false);
 
   const { data: unreadData } = useQuery({
-    queryKey: ['unreadCount'],
+    queryKey: chatQueryKeys.unreadCount(session?.user?.id),
     queryFn: async () => (await chatService.getUnreadCount()).data,
     refetchInterval: 30000,
+    enabled: !!session?.user?.id,
   });
   const unreadCount = unreadData?.unreadCount || 0;
 
@@ -82,8 +90,8 @@ export default function ParentLayout() {
       if (!nav) return;
       const idx = SWIPE_TABS.indexOf(activeTabRef.current);
       if (idx === -1) return;
-      const swipedLeft  = translationX < -45 || velocityX < -400;
-      const swipedRight = translationX >  45 || velocityX >  400;
+      const swipedLeft = translationX < -45 || velocityX < -400;
+      const swipedRight = translationX > 45 || velocityX > 400;
       if (swipedLeft && idx < SWIPE_TABS.length - 1) {
         triggerHaptic('light');
         nav.navigate(SWIPE_TABS[idx + 1]);
@@ -114,125 +122,126 @@ export default function ParentLayout() {
         <View style={{ flex: 1 }}>
           <Tabs
             tabBar={({ state, navigation }) => {
-          const currentRoute = state.routes[state.index].name;
-          // Keep refs in sync so the swipe gesture always has fresh state
-          tabNavRef.current = navigation;
-          if (!HIDE_SWIPE_ROUTES.has(currentRoute)) {
-            activeTabRef.current = currentRoute as SwipeTab;
-          }
-          if (HIDE_SWIPE_ROUTES.has(currentRoute)) return null;
+              const currentRoute = state.routes[state.index].name;
+              // Keep refs in sync so the swipe gesture always has fresh state
+              tabNavRef.current = navigation;
+              if (!HIDE_SWIPE_ROUTES.has(currentRoute)) {
+                activeTabRef.current = currentRoute as SwipeTab;
+              }
+              if (HIDE_SWIPE_ROUTES.has(currentRoute)) return null;
 
-          const isMiddleActive = currentRoute === 'academics';
+              const isMiddleActive = currentRoute === 'academics';
 
-          Animated.spring(middleScale, {
-            toValue: isMiddleActive ? 0.92 : 1,
-            friction: 5,
-            useNativeDriver: true,
-          }).start();
+              Animated.spring(middleScale, {
+                toValue: isMiddleActive ? 0.92 : 1,
+                friction: 5,
+                useNativeDriver: true,
+              }).start();
 
-          return (
-            <View style={styles.tabBarWrapper}>
-              {/* SVG Notch background */}
-              <View style={StyleSheet.absoluteFill}>
-                <Svg width={width} height={95} viewBox={`0 0 ${width} 95`}>
-                  <Path d={tabPath} fill={palette.card} />
-                </Svg>
-              </View>
+              return (
+                <View style={styles.tabBarWrapper}>
+                  {/* SVG Notch background */}
+                  <View style={StyleSheet.absoluteFill}>
+                    <Svg width={width} height={95} viewBox={`0 0 ${width} 95`}>
+                      <Path d={tabPath} fill={palette.card} />
+                    </Svg>
+                  </View>
 
-              <View style={styles.tabBarContent}>
-                {/* Left group */}
-                <View style={styles.tabGroup}>
-                  <TabItem
-                    icon="home-outline"
-                    activeIcon="home"
-                    label="Home"
-                    active={currentRoute === 'index'}
-                    activeColor={palette.primary}
-                    inactiveColor={palette.textMuted}
-                    onPress={() => {
-                      triggerHaptic('light');
-                      navigation.navigate('index');
-                    }}
-                  />
-                  <TabItem
-                    icon="wallet-outline"
-                    activeIcon="wallet"
-                    label="Financials"
-                    active={currentRoute === 'financials'}
-                    activeColor={palette.primary}
-                    inactiveColor={palette.textMuted}
-                    onPress={() => {
-                      triggerHaptic('light');
-                      navigation.navigate('financials');
-                    }}
-                  />
-                </View>
-
-                {/* Middle notch button */}
-                <View style={styles.middleSpace}>
-                  <TouchableOpacity
-                    activeOpacity={1}
-                    onPress={() => {
-                      triggerHaptic('medium');
-                      navigation.navigate('academics');
-                    }}>
-                    <Animated.View
-                      style={[
-                        styles.circle,
-                        { transform: [{ scale: middleScale }] },
-                        isMiddleActive ? styles.circleActive : styles.circleInactive,
-                      ]}>
-                      <Ionicons
-                        name={isMiddleActive ? 'school' : 'school-outline'}
-                        size={32}
-                        color="white"
+                  <View style={styles.tabBarContent}>
+                    {/* Left group */}
+                    <View style={styles.tabGroup}>
+                      <TabItem
+                        icon="home-outline"
+                        activeIcon="home"
+                        label="Home"
+                        active={currentRoute === 'index'}
+                        activeColor={palette.primary}
+                        inactiveColor={palette.textMuted}
+                        onPress={() => {
+                          triggerHaptic('light');
+                          navigation.navigate('index');
+                        }}
                       />
-                    </Animated.View>
-                  </TouchableOpacity>
-                </View>
+                      <TabItem
+                        icon="wallet-outline"
+                        activeIcon="wallet"
+                        label="Financials"
+                        active={currentRoute === 'financials'}
+                        activeColor={palette.primary}
+                        inactiveColor={palette.textMuted}
+                        onPress={() => {
+                          triggerHaptic('light');
+                          navigation.navigate('financials');
+                        }}
+                      />
+                    </View>
 
-                {/* Right group */}
-                <View style={styles.tabGroup}>
-                  <TabItem
-                    icon="chatbubble-ellipses-outline"
-                    activeIcon="chatbubble-ellipses"
-                    label="Messages"
-                    active={currentRoute === 'communication'}
-                    badge={unreadCount > 0 ? unreadCount : undefined}
-                    badgeBorderColor={palette.card}
-                    activeColor={palette.primary}
-                    inactiveColor={palette.textMuted}
-                    onPress={() => {
-                      triggerHaptic('light');
-                      navigation.navigate('communication');
-                    }}
-                  />
-                  {/* More tab (not a route — opens bottom sheet) */}
-                  <MoreTabItem
-                    active={showMore}
-                    activeColor={palette.primary}
-                    inactiveColor={palette.textMuted}
-                    onPress={openMore}
-                  />
+                    {/* Middle notch button */}
+                    <View style={styles.middleSpace}>
+                      <TouchableOpacity
+                        activeOpacity={1}
+                        onPress={() => {
+                          triggerHaptic('medium');
+                          navigation.navigate('academics');
+                        }}>
+                        <Animated.View
+                          style={[
+                            styles.circle,
+                            { transform: [{ scale: middleScale }] },
+                            isMiddleActive ? styles.circleActive : styles.circleInactive,
+                          ]}>
+                          <Ionicons
+                            name={isMiddleActive ? 'school' : 'school-outline'}
+                            size={32}
+                            color="white"
+                          />
+                        </Animated.View>
+                      </TouchableOpacity>
+                    </View>
+
+                    {/* Right group */}
+                    <View style={styles.tabGroup}>
+                      <TabItem
+                        icon="chatbubble-ellipses-outline"
+                        activeIcon="chatbubble-ellipses"
+                        label="Messages"
+                        active={currentRoute === 'communication'}
+                        badge={unreadCount > 0 ? unreadCount : undefined}
+                        badgeBorderColor={palette.card}
+                        activeColor={palette.primary}
+                        inactiveColor={palette.textMuted}
+                        onPress={() => {
+                          triggerHaptic('light');
+                          navigation.navigate('communication');
+                        }}
+                      />
+                      {/* More tab (not a route — opens bottom sheet) */}
+                      <MoreTabItem
+                        active={showMore}
+                        activeColor={palette.primary}
+                        inactiveColor={palette.textMuted}
+                        onPress={openMore}
+                      />
+                    </View>
+                  </View>
                 </View>
-              </View>
-            </View>
-          );
-        }}
-        screenOptions={{ headerShown: false, tabBarShowLabel: false, lazy: false }}>
-        <Tabs.Screen name="index" />
-        <Tabs.Screen name="academics" />
-        <Tabs.Screen name="communication" />
-        <Tabs.Screen name="financials" />
-        {/* Stack-only screens (hidden from tab bar) */}
-        <Tabs.Screen name="profile" options={{ href: null }} />
-        <Tabs.Screen name="notifications" options={{ href: null }} />
-        <Tabs.Screen name="announcement-detail" options={{ href: null }} />
-        <Tabs.Screen name="moments" options={{ href: null }} />
-        <Tabs.Screen name="events" options={{ href: null }} />
-        <Tabs.Screen name="feedback" options={{ href: null }} />
-        <Tabs.Screen name="announcements-list" options={{ href: null }} />
-      </Tabs>
+              );
+            }}
+            screenOptions={{ headerShown: false, tabBarShowLabel: false, lazy: false }}>
+            <Tabs.Screen name="index" />
+            <Tabs.Screen name="academics" />
+            <Tabs.Screen name="communication" />
+            <Tabs.Screen name="financials" />
+            {/* Stack-only screens (hidden from tab bar) */}
+            <Tabs.Screen name="profile" options={{ href: null }} />
+            <Tabs.Screen name="notifications" options={{ href: null }} />
+            <Tabs.Screen name="announcement-detail" options={{ href: null }} />
+            <Tabs.Screen name="moments" options={{ href: null }} />
+            <Tabs.Screen name="events" options={{ href: null }} />
+            <Tabs.Screen name="feedback" options={{ href: null }} />
+            <Tabs.Screen name="announcements-list" options={{ href: null }} />
+            <Tabs.Screen name="payment-history" options={{ href: null }} />
+          </Tabs>
         </View>
       </GestureDetector>
 
@@ -267,7 +276,7 @@ export default function ParentLayout() {
               {MORE_ITEMS.map((item) => (
                 <TouchableOpacity
                   key={item.id}
-                  style={[styles.moreItem]}
+                  style={styles.moreItem}
                   onPress={() => navigateFromMore(item.route)}
                   activeOpacity={0.72}>
                   <View style={[styles.moreItemCircle]}>
@@ -283,13 +292,18 @@ export default function ParentLayout() {
             <TouchableOpacity
               activeOpacity={0.78}
               onPress={() => navigateFromMore('/(app)/parent/feedback')}
-              style={[styles.feedbackRow, { backgroundColor: isDark ? 'rgba(255,255,255,0.05)' : 'rgba(0,94,196,0.06)' }]}>
+              style={[
+                styles.feedbackRow,
+                { backgroundColor: isDark ? 'rgba(255,255,255,0.05)' : 'rgba(0,94,196,0.06)' },
+              ]}>
               <View style={[styles.feedbackIcon, { backgroundColor: '#005EC4' + '18' }]}>
                 <Ionicons name="chatbubble-ellipses-outline" size={20} color="#005EC4" />
               </View>
               <View style={styles.feedbackText}>
                 <Text style={[styles.feedbackTitle, { color: palette.text }]}>Share Feedback</Text>
-                <Text style={[styles.feedbackSub, { color: palette.textMuted }]}>Report bugs or suggest new features</Text>
+                <Text style={[styles.feedbackSub, { color: palette.textMuted }]}>
+                  Report bugs or suggest new features
+                </Text>
               </View>
               <Ionicons name="chevron-forward" size={16} color={palette.textMuted} />
             </TouchableOpacity>
@@ -398,7 +412,7 @@ const styles = StyleSheet.create({
   tabBarContent: { flex: 1, flexDirection: 'row', height: 95 },
   tabGroup: { flex: 1, flexDirection: 'row', justifyContent: 'space-around', alignItems: 'center' },
   tabItem: { alignItems: 'center', justifyContent: 'center', minWidth: 70 },
-  tabLabel: { fontSize: 10, fontWeight: '600', marginTop: 4 },
+  tabLabel: { fontSize: 10, fontFamily: 'NunitoSemiBold', marginTop: 4 },
   iconWrapper: { position: 'relative' },
   middleSpace: { width: 50, marginBottom: 30, alignItems: 'center', justifyContent: 'center' },
   circle: {
@@ -471,7 +485,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     marginBottom: 5,
   },
-  moreTitle: { fontSize: 24, fontWeight: '900', fontFamily: 'Cabinet-Bold' },
+  moreTitle: { fontSize: 24, fontFamily: 'Cabinet-ExtraBold' },
   moreClose: {
     width: 34,
     height: 34,
@@ -490,11 +504,6 @@ const styles = StyleSheet.create({
     borderRadius: 22,
     paddingVertical: 10,
     alignItems: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.07,
-    shadowRadius: 8,
-    elevation: 3,
   },
   moreItemCircle: {
     width: 58,
@@ -504,13 +513,28 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginBottom: 10,
   },
-  moreItemLabel: { fontSize: 13, fontWeight: '700', textAlign: 'center', fontFamily: 'NunitoBold' },
-  moreDivider: { height: StyleSheet.hairlineWidth, marginHorizontal: 20, marginTop: 16, marginBottom: 12 },
-  feedbackRow: {
-    flexDirection: 'row', alignItems: 'center', gap: 12,
-    marginHorizontal: 20, borderRadius: 16, padding: 14,
+  moreItemLabel: { fontSize: 13, textAlign: 'center', fontFamily: 'NunitoBold' },
+  moreDivider: {
+    height: StyleSheet.hairlineWidth,
+    marginHorizontal: 20,
+    marginTop: 16,
+    marginBottom: 12,
   },
-  feedbackIcon: { width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  feedbackRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    marginHorizontal: 20,
+    borderRadius: 16,
+    padding: 14,
+  },
+  feedbackIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   feedbackText: { flex: 1 },
   feedbackTitle: { fontSize: 14, fontWeight: '700' },
   feedbackSub: { fontSize: 12, marginTop: 1 },

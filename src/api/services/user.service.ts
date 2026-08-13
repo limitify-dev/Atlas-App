@@ -8,7 +8,27 @@ export interface UpdateUserDto {
   password?: string;
 }
 
+export interface PersonSearchResult {
+  id: string;
+  name: string;
+  email?: string | null;
+  username: string;
+  role: string;
+  userType?: string | null;
+  avatar?: string | null;
+  status: string;
+  staff?: { staffRole: string; department?: string | null; photoUrl?: string | null } | null;
+  teacher?: { specialization?: string | null; department?: string | null; photoUrl?: string | null } | null;
+}
+
 export class UserService {
+  /**
+   * Search staff and teachers (role=STAFF covers both — userType tells them apart).
+   * Used by the admin quick-search on the dashboard.
+   */
+  static async searchStaffAndTeachers(search: string): Promise<ApiResponse<PersonSearchResult[]>> {
+    return apiClient.get('/users', { role: 'STAFF', search });
+  }
   /**
    * Update user profile
    */

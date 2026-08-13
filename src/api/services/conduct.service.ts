@@ -18,11 +18,20 @@ export const ConductService = {
   async getConductRecords(
     params?: QueryConductParams
   ): Promise<ConductRecordsResponse> {
-    const response = await apiClient.get<ConductRecordsResponse>(
+    // apiClient already unwraps the `{data, total, page, limit}` envelope
+    // into `response.{data,total,page,limit}` — re-nesting here (rather
+    // than returning `response.data`, which is just the array) keeps the
+    // declared ConductRecordsResponse shape honest.
+    const response = await apiClient.get<ConductRecord[]>(
       API_ENDPOINTS.conduct.records,
       params
     );
-    return response.data;
+    return {
+      data: response.data,
+      total: response.total || 0,
+      page: response.page || 1,
+      limit: response.limit || (response.data?.length ?? 0),
+    };
   },
 
   async getConductRecord(id: string): Promise<ConductRecord> {
@@ -36,11 +45,16 @@ export const ConductService = {
     studentId: string,
     params?: Omit<QueryConductParams, 'studentId'>
   ): Promise<ConductRecordsResponse> {
-    const response = await apiClient.get<ConductRecordsResponse>(
+    const response = await apiClient.get<ConductRecord[]>(
       API_ENDPOINTS.conduct.records,
       { ...params, studentId }
     );
-    return response.data;
+    return {
+      data: response.data,
+      total: response.total || 0,
+      page: response.page || 1,
+      limit: response.limit || (response.data?.length ?? 0),
+    };
   },
 
   async createConductRecord(
@@ -72,11 +86,16 @@ export const ConductService = {
   async getAllStudentsPoints(
     params?: QueryPointsParams
   ): Promise<StudentPointsResponse> {
-    const response = await apiClient.get<StudentPointsResponse>(
+    const response = await apiClient.get<StudentPoints[]>(
       API_ENDPOINTS.conduct.points,
       params
     );
-    return response.data;
+    return {
+      data: response.data,
+      total: response.total || 0,
+      page: response.page || 1,
+      limit: response.limit || (response.data?.length ?? 0),
+    };
   },
 
   async getStudentPoints(studentId: string): Promise<StudentPoints> {

@@ -7,6 +7,7 @@ import {
   ActivityIndicator,
   RefreshControl,
   StatusBar,
+  Linking,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -195,6 +196,19 @@ export function ParentAcademicResourceScreen({
                   <Text className="text-xs" style={{ color: palette.textMuted }}>{formatDate(pickMetaLeft(item))}</Text>
                   <Text className="text-xs uppercase" style={{ color: palette.textMuted }}>{pickMetaRight(item)}</Text>
                 </View>
+              )}
+
+              {/* Open the attached PDF (e.g. a published report card) */}
+              {!!(item as { fileUrl?: string }).fileUrl && (
+                <TouchableOpacity
+                  className="mt-3 flex-row items-center justify-center rounded-xl py-2.5"
+                  style={{ backgroundColor: palette.primary + '14' }}
+                  onPress={() => Linking.openURL((item as { fileUrl?: string }).fileUrl!)}>
+                  <Ionicons name="document-text-outline" size={16} color={palette.primary} />
+                  <Text className="ml-2 font-n-bold text-sm" style={{ color: palette.primary }}>
+                    Open PDF
+                  </Text>
+                </TouchableOpacity>
               )}
             </View>
           )}

@@ -34,7 +34,7 @@ Atlas-App/
 │   │   ├── (admin)/
 │   │   ├── (dm)/
 │   │   └── parent/
-│   └── (dm-modal)/       # Chat/contact/detail modals
+│   └── (staff-modal)/    # Chat/contact/detail modals
 ├── src/
 │   ├── api/              # API client, config, service modules
 │   ├── components/       # Reusable UI and feature components

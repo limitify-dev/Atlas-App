@@ -7,6 +7,7 @@ export function getDisplayRole(participant: any) {
   if (displayRole) {
     const displayMap: Record<string, string> = {
       DM: 'Discipline Master',
+      STAFF_ACADEMICS: 'Staff (Academics)',
       DOS: 'Director of Studies',
       BURSAR: 'Bursar',
       TEACHER: 'Teacher',
@@ -20,6 +21,7 @@ export function getDisplayRole(participant: any) {
     const mapped = resolveStaffDisplayRole(staff.staffRole);
     const staffLabels: Record<string, string> = {
       DM: 'Discipline Master',
+      STAFF_ACADEMICS: 'Staff (Academics)',
       DOS: 'Director of Studies',
       BURSAR: 'Bursar',
     };
@@ -45,6 +47,7 @@ export function getDisplayRole(participant: any) {
 
   const roleMap: Record<string, string> = {
     DM: 'Discipline Master',
+    STAFF_ACADEMICS: 'Staff (Academics)',
     DOS: 'Director of Studies',
     TEACHER: 'Teacher',
     ADMIN: 'Administrator',

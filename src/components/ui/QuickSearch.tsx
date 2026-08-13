@@ -1,12 +1,13 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
   TextInput,
   TouchableOpacity,
-  Alert,
   ActivityIndicator,
   useWindowDimensions,
+  StyleSheet,
+  Platform,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
@@ -14,12 +15,35 @@ import Svg, { Path } from 'react-native-svg';
 import { CachedImage as Image } from '@/components/ui/CachedImage';
 import { Student } from '@/types/api';
 import { useAuth } from '@/context/AuthContext';
-// Assuming QRCodeScanner is in your components folder
-import QRCodeScanner from './QRCodeScanner';
+// import QRCodeScanner from './QRCodeScanner';
 import { useQueryClient } from '@tanstack/react-query';
 import { StudentService } from '@/api/services/student.service';
 import { StudentsResponse } from '@/types/api';
 import { useTheme } from '@/context/ThemeContext';
+
+const QUICK_ACTIONS = [
+  {
+    id: 'attendance',
+    label: 'Attendance',
+    icon: 'clipboard-outline' as const,
+    color: '#10B981',
+    route: '/(app)/(staff-academics)/manage',
+  },
+  {
+    id: 'permissions',
+    label: 'Permissions',
+    icon: 'document-text-outline' as const,
+    color: '#F59E0B',
+    route: '/(app)/(staff-academics)/manage?activityTab=permissions',
+  },
+  {
+    id: 'students',
+    label: 'Students',
+    icon: 'people-outline' as const,
+    color: '#005EC4',
+    route: '/(app)/(staff-academics)/students',
+  },
+];
 
 // Format education level for display
 const formatEducationLevel = (level?: string): string => {
@@ -39,7 +63,7 @@ export default function QuickSearch({ students: initialStudents, onSearchStart }
   const { session } = useAuth();
   const [searchQuery, setSearchQuery] = useState('');
   const [matchedStudent, setMatchedStudent] = useState<Student | null>(null);
-  const [showCamera, setShowCamera] = useState(false);
+  // const [showCamera, setShowCamera] = useState(false);
   const [isSearching, setIsSearching] = useState(false);
 
   // Get school info from auth context
@@ -118,74 +142,68 @@ export default function QuickSearch({ students: initialStudents, onSearchStart }
     return () => clearTimeout(timer);
   }, [searchQuery, initialStudents, queryClient, onSearchStart]);
 
-  // QR Scan Handler
-  const handleQRScan = useCallback(
-    async (data: string) => {
-      // Check if the scanned data is our URL
-      let token = data;
-
-      if (data.includes('https://limitify.rw/verify?data=')) {
-        // Extract only the JWT part after the 'data=' query param
-        token = data.split('data=')[1];
-      }
-
-      try {
-        // Now proceed with your existing JWT logic
-        if (token.startsWith('eyJ')) {
-          setShowCamera(false);
-          router.push({
-            pathname: '/(dm-modal)/student-detail',
-            params: { token: token },
-          });
-          return;
-        }
-
-        // 2️⃣ LEGACY/JSON QR
-        const parsedData = JSON.parse(data);
-        if (!parsedData.studentId) throw new Error('Invalid QR');
-
-        const cachedResponse = queryClient.getQueryData<StudentsResponse>(['students']);
-        const allStudents = cachedResponse?.data || initialStudents || [];
-
-        const student = allStudents.find(
-          (s: any) => s.id === parsedData.studentId || s.studentId === parsedData.studentId
-        );
-
-        if (!student) {
-          Alert.alert('Error', 'Student not found in system');
-          return;
-        }
-
-        setShowCamera(false);
-        router.push({
-          pathname: '/(dm-modal)/student-detail',
-          params: { student: JSON.stringify(student) },
-        });
-      } catch (error) {
-        Alert.alert('Error', 'Invalid or unsupported QR Code');
-        setShowCamera(false);
-      }
-    },
-    [initialStudents, queryClient]
-  );
+  // QR Scan Handler — disabled along with the camera flow (see note above).
+  // const handleQRScan = useCallback(
+  //   async (data: string) => {
+  //     // Check if the scanned data is our URL
+  //     let token = data;
+  //
+  //     if (data.includes('https://limitify.rw/verify?data=')) {
+  //       // Extract only the JWT part after the 'data=' query param
+  //       token = data.split('data=')[1];
+  //     }
+  //
+  //     try {
+  //       // Now proceed with your existing JWT logic
+  //       if (token.startsWith('eyJ')) {
+  //         setShowCamera(false);
+  //         router.push({
+  //           pathname: '/(staff-modal)/student-detail',
+  //           params: { token: token },
+  //         });
+  //         return;
+  //       }
+  //
+  //       // 2️⃣ LEGACY/JSON QR
+  //       const parsedData = JSON.parse(data);
+  //       if (!parsedData.studentId) throw new Error('Invalid QR');
+  //
+  //       const cachedResponse = queryClient.getQueryData<StudentsResponse>(['students']);
+  //       const allStudents = cachedResponse?.data || initialStudents || [];
+  //
+  //       const student = allStudents.find(
+  //         (s: any) => s.id === parsedData.studentId || s.studentId === parsedData.studentId
+  //       );
+  //
+  //       if (!student) {
+  //         Alert.alert('Error', 'Student not found in system');
+  //         return;
+  //       }
+  //
+  //       setShowCamera(false);
+  //       router.push({
+  //         pathname: '/(staff-modal)/student-detail',
+  //         params: { student: JSON.stringify(student) },
+  //       });
+  //     } catch (error) {
+  //       Alert.alert('Error', 'Invalid or unsupported QR Code');
+  //       setShowCamera(false);
+  //     }
+  //   },
+  //   [initialStudents, queryClient]
+  // );
 
   const handleCardPress = () => {
     if (matchedStudent) {
       router.push({
-        pathname: '/(dm-modal)/student-detail',
+        pathname: '/(staff-modal)/student-detail',
         params: { student: JSON.stringify(matchedStudent) },
       });
-    } else {
-      setShowCamera(true); // Open scanner if card is empty
     }
   };
   const { palette, isDark } = useTheme();
   return (
     <View className="mt-6 px-6">
-      <Text className={`mb-4 font-n-black text-xl text-${isDark ? 'white' : 'gray-900'}`}>
-        Quick Search
-      </Text>
-
       {/* SEARCH FIELD */}
       <View
         className={`mb-6 flex-row items-center rounded-lg border border-gray-200  px-4 py-2 bg-${isDark ? 'gray-800' : 'white'}`}
@@ -210,16 +228,14 @@ export default function QuickSearch({ students: initialStudents, onSearchStart }
         )}
       </View>
 
-      {/* INTERACTIVE STUDENT/SCAN CARD */}
-      <TouchableOpacity
-        activeOpacity={0.9}
-        onPress={handleCardPress}
-        className={`relative overflow-hidden rounded-2xl border shadow-xl ${
-          matchedStudent ? 'border-slate-200 bg-white' : 'border-gray-700 bg-gray-800'
-        }`}
-        style={{ aspectRatio: 1.6 }}>
-        {matchedStudent ? (
-          /* ==================== STUDENT ID CARD (FRONT FACE DESIGN) ==================== */
+      {/* MATCHED STUDENT ID CARD */}
+      {matchedStudent ? (
+        <TouchableOpacity
+          activeOpacity={0.9}
+          onPress={handleCardPress}
+          className="relative overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl"
+          style={{ aspectRatio: 1.6 }}>
+          {/* ==================== STUDENT ID CARD (FRONT FACE DESIGN) ==================== */}
           <>
             {/* 1. Main light background with border */}
             <View className="absolute inset-0 overflow-hidden rounded-2xl border border-slate-200 bg-white">
@@ -326,7 +342,9 @@ export default function QuickSearch({ students: initialStudents, onSearchStart }
                           Class
                         </Text>
                         <Text className="font-n-bold text-sm text-slate-800">
-                          {matchedStudent.section?.name || 'N/A'}
+                          {[matchedStudent.grade?.code, matchedStudent.section?.name]
+                            .filter(Boolean)
+                            .join('') || 'N/A'}
                         </Text>
                       </View>
                     </View>
@@ -351,28 +369,92 @@ export default function QuickSearch({ students: initialStudents, onSearchStart }
               </View>
             </View>
           </>
-        ) : (
-          /* ==================== SCAN PROMPT (EMPTY STATE) ==================== */
-          <>
-            <View className="absolute -right-10 -top-10 h-40 w-40 rounded-full bg-white/10" />
-            <View className="absolute -bottom-5 -left-5 h-24 w-24 rounded-full bg-black/10" />
-            <View className="flex-1 items-center justify-center">
-              <View className="mb-3 rounded-full bg-white/10 p-4">
-                <Ionicons name="qr-code-outline" size={40} color="white" />
+        </TouchableOpacity>
+      ) : searchQuery.trim().length > 0 && !isSearching ? (
+        /* ==================== NO MATCH FOUND ==================== */
+        <View style={[styles.noResultBox, { backgroundColor: palette.card, borderColor: palette.border }]}>
+          <View style={[styles.noResultIcon, { backgroundColor: palette.cardSoft }]}>
+            <Ionicons name="search-outline" size={22} color={palette.textMuted} />
+          </View>
+          <Text style={[styles.noResultTitle, { color: palette.text }]}>No student found</Text>
+          <Text style={[styles.noResultSub, { color: palette.textMuted }]} numberOfLines={1}>
+            Nothing matches &quot;{searchQuery}&quot;
+          </Text>
+        </View>
+      ) : (
+        /* ==================== QUICK ACTIONS (DEFAULT EMPTY STATE) ==================== */
+        <View style={styles.quickActionsRow}>
+          {QUICK_ACTIONS.map((action) => (
+            <TouchableOpacity
+              key={action.id}
+              activeOpacity={0.8}
+              style={[styles.quickActionChip, { backgroundColor: palette.card, shadowColor: isDark ? '#000' : '#1E293B', }]}
+              onPress={() => router.push(action.route as any)}>
+              <View style={[styles.quickActionIcon, { backgroundColor: action.color + '18' }]}>
+                <Ionicons name={action.icon} size={20} color={action.color} />
               </View>
-              <Text className="font-n-bold text-lg text-white">Tap to Scan QR Card</Text>
-              <Text className="text-xs text-gray-400">Quickly find student via camera</Text>
-            </View>
-          </>
-        )}
-      </TouchableOpacity>
+              <Text style={[styles.quickActionLabel, { color: palette.text }]} numberOfLines={1}>
+                {action.label}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+      )}
 
-      {/* QR SCANNER MODAL */}
+      {/* QR SCANNER MODAL — disabled along with the scan flow above.
       <QRCodeScanner
         isVisible={showCamera}
         onClose={() => setShowCamera(false)}
         onScan={handleQRScan}
-      />
+      /> */}
     </View>
   );
 }
+
+const styles = StyleSheet.create({
+  noResultBox: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    borderWidth: 1,
+    borderRadius: 16,
+    paddingVertical: 28,
+    paddingHorizontal: 20,
+  },
+  noResultIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 6,
+  },
+  noResultTitle: { fontSize: 14, fontWeight: '700', fontFamily: 'NunitoBold' },
+  noResultSub: { fontSize: 12, fontFamily: 'Nunito' },
+
+  quickActionsRow: { flexDirection: 'row', gap: 10 },
+  quickActionChip: {
+    flex: 1,
+    alignItems: 'center',
+    gap: 8,
+    borderRadius: 16,
+    paddingVertical: 14,
+    paddingHorizontal: 6,
+    ...Platform.select({
+      ios: {
+        shadowOffset: { width: 0, height: 8 },
+        shadowOpacity: 0.08,
+        shadowRadius: 20,
+      },
+      android: { elevation: 3 },
+    }),
+  },
+  quickActionIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  quickActionLabel: { fontSize: 11, fontWeight: '600', fontFamily: 'NunitoSemiBold', textAlign: 'center' },
+});

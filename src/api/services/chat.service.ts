@@ -48,6 +48,24 @@ export interface Conversation {
   lastMessage: LastMessage | null;
   unreadCount: number;
   isMuted: boolean;
+  canDelete?: boolean;
+}
+
+export interface Attachment {
+  fileUrl: string;
+  fileName: string;
+  fileSize: number;
+  mimeType: string;
+  type: 'IMAGE' | 'FILE' | 'AUDIO' | 'VIDEO';
+  thumbnailUrl?: string;
+  duration?: number;
+}
+
+export interface ReplyPreview {
+  id: string;
+  content: string;
+  type: string;
+  sender: { id: string; name: string };
 }
 
 export interface ChatMessage {
@@ -57,7 +75,7 @@ export interface ChatMessage {
   senderId: string;
   content: string;
   type: string;
-  metadata: any;
+  metadata: Attachment | null;
   createdAt: string;
   updatedAt: string;
   sender: {
@@ -66,6 +84,8 @@ export interface ChatMessage {
     avatar: string | null;
   };
   isRead?: boolean;
+  replyToId?: string | null;
+  replyTo?: ReplyPreview | null;
 }
 
 export interface Contact {
@@ -138,6 +158,10 @@ export const chatService = {
     return apiClient.get<Conversation>(`${API_ENDPOINTS.chat.conversations}/${conversationId}`);
   },
 
+  async deleteConversation(conversationId: string) {
+    return apiClient.delete(`${API_ENDPOINTS.chat.conversations}/${conversationId}`);
+  },
+
   async getMessages(conversationId: string, cursor?: string, limit = 50) {
     const params: Record<string, any> = { limit };
     if (cursor) params.cursor = cursor;
@@ -147,10 +171,32 @@ export const chatService = {
     }>(`${API_ENDPOINTS.chat.conversations}/${conversationId}/messages`, params);
   },
 
-  async sendMessage(conversationId: string, content: string, type = 'TEXT') {
+  async sendMessage(
+    conversationId: string,
+    content: string,
+    type = 'TEXT',
+    attachment?: Attachment,
+    replyToId?: string
+  ) {
     return apiClient.post<ChatMessage>(
       `${API_ENDPOINTS.chat.conversations}/${conversationId}/messages`,
-      { content, type }
+      { content, type, attachment, replyToId }
+    );
+  },
+
+  async deleteMessage(conversationId: string, messageId: string) {
+    return apiClient.delete(
+      `${API_ENDPOINTS.chat.conversations}/${conversationId}/messages/${messageId}`
+    );
+  },
+
+  async uploadAttachment(conversationId: string, uri: string, fileName: string, mimeType: string) {
+    const formData = new FormData();
+    // @ts-ignore
+    formData.append('file', { uri, name: fileName, type: mimeType });
+    return apiClient.upload<Attachment>(
+      `${API_ENDPOINTS.chat.conversations}/${conversationId}/attachments`,
+      formData
     );
   },
 

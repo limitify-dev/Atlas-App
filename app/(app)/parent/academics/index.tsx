@@ -206,7 +206,7 @@ export default function Academics() {
 
       {/* ── Header ── */}
       <View
-        style={[styles.header, { paddingTop: insets.top + 10, borderBottomColor: palette.border }]}>
+        style={[styles.header, { paddingTop: insets.top + 10}]}>
         <Text style={[styles.headerTitle, { color: palette.text }]}>Academics</Text>
       </View>
 
@@ -568,7 +568,6 @@ const styles = StyleSheet.create({
   header: {
     paddingHorizontal: 16,
     paddingBottom: 14,
-    borderBottomWidth: StyleSheet.hairlineWidth,
   },
   headerTitle: { fontFamily: 'Cabinet-Bold', fontSize: 24, letterSpacing: -0.5 },
 

@@ -14,7 +14,15 @@ module.exports = ({ config }) => {
       tsconfigPaths: true,
     },
     plugins: [
-      ['expo-splash-screen', { imageWidth: 120, resizeMode: 'contain', backgroundColor: '#ffffff' }],
+      [
+        'expo-splash-screen',
+        {
+          image: './assets/atlas-icon.png',
+          imageWidth: 120,
+          resizeMode: 'contain',
+          backgroundColor: '#ffffff',
+        },
+      ],
       'expo-secure-store',
       'expo-router',
       'expo-notifications',
@@ -48,7 +56,10 @@ module.exports = ({ config }) => {
     },
     android: {
       adaptiveIcon: {
-        foregroundImage: './assets/atlas-icon.png',
+        // Padded foreground: the glyph fills ~50% of the canvas so Android's
+        // adaptive mask doesn't blow it up to the edges. Using the raw
+        // atlas-icon here (near full-bleed) makes the launcher icon look huge.
+        foregroundImage: './assets/atlas-adaptive-foreground.png',
         backgroundColor: '#ffffff',
       },
       splash: {

@@ -165,14 +165,16 @@ export default function Login() {
       setLoading(true);
       try {
         await loginWithRememberedAccount(account.id);
+        // Leave `loading` true on success — this screen is about to unmount
+        // as the app navigates away, so there's no reason to flip back to
+        // the (now-reordered) account list for a frame first.
         return;
       } catch (error: any) {
+        setLoading(false);
         Alert.alert(
           'Saved login unavailable',
           error?.message || 'Please sign in with your password for this account.'
         );
-      } finally {
-        setLoading(false);
       }
     }
 
@@ -225,15 +227,17 @@ export default function Login() {
             viewMode === 'chooser' &&
             validRememberedAccounts.length > 0 && (
               <>
-                <TouchableOpacity
-                  onPress={() => setShowManageAccountsModal(true)}
-                  className="absolute right-6 z-20 rounded-full p-2"
-                  style={{
-                    top: Platform.OS === 'ios' ? 56 : 24,
-                    backgroundColor: palette.card,
-                  }}>
-                  <Ionicons name="ellipsis-vertical" size={18} color={palette.textMuted} />
-                </TouchableOpacity>
+                {!loading && (
+                  <TouchableOpacity
+                    onPress={() => setShowManageAccountsModal(true)}
+                    className="absolute right-6 z-20 rounded-full p-2"
+                    style={{
+                      top: Platform.OS === 'ios' ? 56 : 24,
+                      backgroundColor: palette.card,
+                    }}>
+                    <Ionicons name="ellipsis-vertical" size={18} color={palette.textMuted} />
+                  </TouchableOpacity>
+                )}
 
                 <View className="w-full max-w-sm">
                   <View className="mb-10 items-center">
@@ -246,55 +250,69 @@ export default function Login() {
                     </View>
                   </View>
 
-                  <ScrollView
-                    className="mb-6"
-                    contentContainerStyle={{ gap: 12 }}
-                    showsVerticalScrollIndicator={false}>
-                    {validRememberedAccounts.map((account) => (
+                  {loading ? (
+                    // A saved-account sign-in is in flight — freeze the list here
+                    // instead of letting it keep rendering. Signing in moves the
+                    // just-tapped account to the front of `rememberedAccounts`
+                    // (see AuthContext.rememberSignedInAccount), and this screen
+                    // is still mounted during that async gap, so the list would
+                    // otherwise visibly reshuffle right as the tap lands.
+                    <View className="items-center py-16">
+                      <ActivityIndicator size="large" color={palette.primary} />
+                    </View>
+                  ) : (
+                    <>
+                      <ScrollView
+                        className="mb-6"
+                        contentContainerStyle={{ gap: 12 }}
+                        showsVerticalScrollIndicator={false}>
+                        {validRememberedAccounts.map((account) => (
+                          <TouchableOpacity
+                            key={account.id}
+                            activeOpacity={0.9}
+                            onPress={() => handleSelectRememberedAccount(account)}
+                            className="flex-row items-center rounded-2xl border px-4 py-3.5"
+                            style={{ borderColor: palette.border, backgroundColor: palette.card }}>
+                            <View
+                              className="mr-3 h-14 w-14 items-center justify-center overflow-hidden rounded-full"
+                              style={{ backgroundColor: isDark ? '#1F2937' : palette.border }}>
+                              {account.avatar ? (
+                                <CachedImage
+                                  source={{ uri: account.avatar }}
+                                  className="h-full w-full"
+                                  resizeMode="cover"
+                                />
+                              ) : (
+                                <Ionicons name="person-outline" size={22} color={palette.textMuted} />
+                              )}
+                            </View>
+
+                            <View className="flex-1">
+                              <Text className="font-n-semibold text-lg" style={{ color: palette.text }}>
+                                {account.name}
+                              </Text>
+                              <Text
+                                className="font-n-regular text-sm"
+                                style={{ color: palette.textMuted }}>
+                                {account.email}
+                              </Text>
+                            </View>
+
+                            <Ionicons name="chevron-forward" size={20} color={palette.textMuted} />
+                          </TouchableOpacity>
+                        ))}
+                      </ScrollView>
+
                       <TouchableOpacity
-                        key={account.id}
-                        activeOpacity={0.9}
-                        onPress={() => handleSelectRememberedAccount(account)}
-                        className="flex-row items-center rounded-2xl border px-4 py-3.5"
+                        onPress={handleUseAnotherAccount}
+                        className="w-full items-center rounded-2xl border p-4"
                         style={{ borderColor: palette.border, backgroundColor: palette.card }}>
-                        <View
-                          className="mr-3 h-14 w-14 items-center justify-center overflow-hidden rounded-full"
-                          style={{ backgroundColor: isDark ? '#1F2937' : palette.border }}>
-                          {account.avatar ? (
-                            <CachedImage
-                              source={{ uri: account.avatar }}
-                              className="h-full w-full"
-                              resizeMode="cover"
-                            />
-                          ) : (
-                            <Ionicons name="person-outline" size={22} color={palette.textMuted} />
-                          )}
-                        </View>
-
-                        <View className="flex-1">
-                          <Text className="font-n-semibold text-lg" style={{ color: palette.text }}>
-                            {account.name}
-                          </Text>
-                          <Text
-                            className="font-n-regular text-sm"
-                            style={{ color: palette.textMuted }}>
-                            {account.email}
-                          </Text>
-                        </View>
-
-                        <Ionicons name="chevron-forward" size={20} color={palette.textMuted} />
+                        <Text className="font-n-semibold text-lg" style={{ color: palette.text }}>
+                          Use another account
+                        </Text>
                       </TouchableOpacity>
-                    ))}
-                  </ScrollView>
-
-                  <TouchableOpacity
-                    onPress={handleUseAnotherAccount}
-                    className="w-full items-center rounded-2xl border p-4"
-                    style={{ borderColor: palette.border, backgroundColor: palette.card }}>
-                    <Text className="font-n-semibold text-lg" style={{ color: palette.text }}>
-                      Use another account
-                    </Text>
-                  </TouchableOpacity>
+                    </>
+                  )}
                 </View>
 
                 <View className="absolute bottom-12 items-center">

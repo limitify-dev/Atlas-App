@@ -30,6 +30,7 @@ export interface User {
   avatar: string | null;
   role: string;
   userType: string;
+  staffRole?: string | null;
   status: string;
   emailVerified: boolean;
   createdAt: Date;
@@ -144,6 +145,7 @@ export interface StudentWithAttendance {
   grade?: {
     id: string;
     name: string;
+    code?: string;
     educationLevel: EducationLevel;
   };
   section?: {
@@ -204,6 +206,11 @@ export interface AttendanceSummary {
   absent: number;
   excused: number;
   total: number;
+  totalStudents?: number;
+  markedCount?: number;
+  notMarkedCount?: number;
+  attendanceRate?: number;
+  date?: string;
 }
 
 export interface QueryAttendanceParams {
@@ -243,8 +250,9 @@ export interface Permission {
   status: PermissionStatus;
   fromDate: string;
   toDate: string;
-  fromTime: string;
-  toTime: string;
+  fromTime?: string | null;
+  toTime?: string | null;
+  schedule?: { days: number[] } | null;
   remarks?: string;
   requestedBy: string;
   approvedBy?: string;
@@ -287,9 +295,11 @@ export interface CreatePermissionRequest {
   scheduleDays?: number[]; // Days of week for recurring permissions (0=Sun, 1=Mon, etc.)
 }
 
-export interface UpdatePermissionStatusRequest {
-  status: PermissionStatus;
-  remarks?: string;
+export type FeedbackCategory = 'BUG' | 'SUGGESTION' | 'COMPLAINT' | 'OTHER';
+
+export interface CreateFeedbackRequest {
+  category: FeedbackCategory;
+  message: string;
 }
 
 /**

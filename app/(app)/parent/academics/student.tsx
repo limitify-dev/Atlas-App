@@ -876,7 +876,7 @@ export default function ParentStudentDetail() {
             activeOpacity={1}
             onPress={() => setPermModalOpen(false)}
           />
-          <View style={[styles.modalSheet, { backgroundColor: isDark ? '#1C1C1E' : '#FFFFFF' }]}>
+          <View style={[styles.modalSheet, { backgroundColor: isDark ? palette.background : '#FFFFFF' }]}>
             <View style={styles.modalHandle} />
             <Text style={[styles.modalTitle, { color: palette.text }]}>Request Permission</Text>
 
@@ -966,8 +966,11 @@ export default function ParentStudentDetail() {
               </View>
             </View>
 
-            {/* TIME FRAME — only for a same-day One-Time request */}
-            {permForm.type === 'ONE_TIME' && isSameDay(permForm.fromDate, permForm.toDate) && (
+            {/* TIME FRAME — for a same-day One-Time request, or always for
+                Recurring (it needs a daily time window regardless of the
+                date range it applies over) */}
+            {(permForm.type === 'RECURRING' ||
+              (permForm.type === 'ONE_TIME' && isSameDay(permForm.fromDate, permForm.toDate))) && (
               <View style={styles.modalRow}>
                 <View style={{ flex: 1 }}>
                   <Text style={[styles.inputLabel, { color: palette.textMuted }]}>From time</Text>
@@ -1085,7 +1088,8 @@ export default function ParentStudentDetail() {
                 }
                 const sameDayOneTime =
                   permForm.type === 'ONE_TIME' && isSameDay(permForm.fromDate, permForm.toDate);
-                if (sameDayOneTime && permForm.toTime <= permForm.fromTime) {
+                const needsTimeWindow = permForm.type === 'RECURRING' || sameDayOneTime;
+                if (needsTimeWindow && permForm.toTime <= permForm.fromTime) {
                   setPermError('To time must be after the from time.');
                   return;
                 }
@@ -1098,8 +1102,8 @@ export default function ParentStudentDetail() {
                     permissionType: permForm.type,
                     fromDate: format(permForm.fromDate, 'yyyy-MM-dd'),
                     toDate: format(permForm.toDate, 'yyyy-MM-dd'),
-                    fromTime: sameDayOneTime ? format(permForm.fromTime, 'HH:mm') : undefined,
-                    toTime: sameDayOneTime ? format(permForm.toTime, 'HH:mm') : undefined,
+                    fromTime: needsTimeWindow ? format(permForm.fromTime, 'HH:mm') : undefined,
+                    toTime: needsTimeWindow ? format(permForm.toTime, 'HH:mm') : undefined,
                     scheduleDays: permForm.type === 'RECURRING' ? permForm.scheduleDays : undefined,
                   },
                   {
@@ -1216,6 +1220,36 @@ export default function ParentStudentDetail() {
                   </View>
                 </View>
 
+                <Text style={[styles.inputLabel, { color: palette.textMuted }]}>Time</Text>
+                <Text style={{ color: palette.text, fontFamily: 'NunitoBold' }}>
+                  {viewingPermission.fromTime && viewingPermission.toTime
+                    ? `${viewingPermission.fromTime} - ${viewingPermission.toTime}`
+                    : 'All day'}
+                </Text>
+
+                {viewingPermission.permissionType === 'RECURRING' && (
+                  <>
+                    <Text style={[styles.inputLabel, { color: palette.textMuted }]}>Days</Text>
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                      {DAYS_OF_WEEK.map((day) => {
+                        const isOn = (viewingPermission.schedule?.days ?? []).includes(day.value);
+                        return (
+                          <View
+                            key={day.value}
+                            style={[
+                              styles.dayChip,
+                              { backgroundColor: isOn ? '#005EC4' : (isDark ? '#2C2C2E' : '#F1F5F9') },
+                            ]}>
+                            <Text style={{ fontFamily: 'NunitoBold', fontSize: 13, color: isOn ? '#FFFFFF' : palette.textMuted }}>
+                              {day.label}
+                            </Text>
+                          </View>
+                        );
+                      })}
+                    </View>
+                  </>
+                )}
+
                 <Text style={[styles.inputLabel, { color: palette.textMuted }]}>Reason</Text>
                 <Text style={{ color: palette.text, fontFamily: 'Nunito', fontSize: 14, lineHeight: 20 }}>
                   {viewingPermission.reason || '—'}
@@ -1253,7 +1287,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: 16,
     paddingBottom: 12,
-    borderBottomWidth: StyleSheet.hairlineWidth,
   },
   headerTitle: { fontFamily: 'Cabinet-Bold', fontSize: 20, letterSpacing: -0.3 },
   headerSub: { fontFamily: 'Nunito', fontSize: 12, marginTop: 1 },

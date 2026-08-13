@@ -7,11 +7,10 @@ import {
   StatusBar,
   Alert,
   Modal,
-  Platform,
   StyleSheet,
   TouchableOpacity,
-  Dimensions,
   ActivityIndicator,
+  Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -38,6 +37,8 @@ import {
   usePermissions,
   useCreatePermission,
   useRevokePermission,
+  useApprovePermission,
+  useRejectPermission,
   usePermission,
 } from '@/hooks/usePermissions';
 import {
@@ -53,7 +54,19 @@ import { useTheme } from '@/context/ThemeContext';
 
 // Types
 type ManageTab = 'Attendance' | 'Permissions';
-type AttendanceStatus = 'present' | 'late' | 'absent' | 'none';
+
+type AttendanceStatus = 'present' | 'late' | 'absent' | 'excused' | 'none';
+
+// The four real attendance statuses, in the order staff refer to them: P·A·L·E.
+const STATUS_OPTIONS: { key: AttendanceStatus; letter: string; label: string; color: string }[] = [
+  { key: 'present', letter: 'P', label: 'Present', color: '#10B981' },
+  { key: 'absent', letter: 'A', label: 'Absent', color: '#EF4444' },
+  { key: 'late', letter: 'L', label: 'Late', color: '#F59E0B' },
+  { key: 'excused', letter: 'E', label: 'Excused', color: '#8B5CF6' },
+];
+
+// Sun(0) → Sat(6), for rendering a recurring permission's schedule days
+const WEEKDAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 // Education level labels and order
 const EDUCATION_LEVEL_LABELS: Record<EducationLevel, string> = {
@@ -91,6 +104,7 @@ const statusToApi = (status: AttendanceStatus): ApiAttendanceStatus => {
     present: 'PRESENT',
     late: 'LATE',
     absent: 'ABSENT',
+    excused: 'EXCUSED',
     none: 'NONE',
   };
   return map[status];
@@ -101,7 +115,7 @@ const statusFromApi = (status: ApiAttendanceStatus): AttendanceStatus => {
     PRESENT: 'present',
     LATE: 'late',
     ABSENT: 'absent',
-    EXCUSED: 'absent',
+    EXCUSED: 'excused',
     NONE: 'none',
   };
   return map[status] || 'absent';
@@ -122,7 +136,7 @@ const TabButton = memo(
   }) => (
     <Pressable
       onPress={onPress}
-      className="flex-1 items-center justify-center rounded-xl py-2.5"
+      className="flex-1 items-center justify-center rounded-full py-2.5"
       style={{ backgroundColor: active ? palette.card : 'transparent' }}>
       <Text
         className="font-n-bold text-[15px]"
@@ -140,14 +154,14 @@ const SectionButton = memo(
     onPress,
     palette,
   }: {
-    section: { id: string; name: string };
+    section: { id: string; name: string; gradeCode: string };
     selected: boolean;
     onPress: () => void;
     palette: ThemePalette;
   }) => (
     <Pressable
       onPress={onPress}
-      className="mr-2 rounded-xl px-5 py-2.5"
+      className="mr-2 rounded-full px-5 py-2.5"
       style={{
         backgroundColor: selected ? palette.primary : palette.card,
         borderWidth: selected ? 0 : 1,
@@ -156,140 +170,358 @@ const SectionButton = memo(
       <Text
         className="font-n-bold text-sm"
         style={{ color: selected ? '#FFFFFF' : palette.textMuted }}>
-        {section.name}
+        {section.gradeCode} {section.name}
       </Text>
     </Pressable>
   )
 );
 
-// Status badge for view mode
-const StatusBadge = memo(
+// Education-level filter chips + section picker, used by the Attendance tab
+const LevelSectionPicker = memo(
   ({
-    status,
-    checkInTime,
+    classroomsData,
+    educationLevelFilter,
+    setEducationLevelFilter,
+    classroomsByLevel,
+    sections,
+    selectedSectionId,
+    setSelectedSectionId,
     palette,
   }: {
-    status: AttendanceStatus;
-    checkInTime: string | null;
+    classroomsData: Classroom[] | undefined;
+    educationLevelFilter: EducationLevel | 'all';
+    setEducationLevelFilter: (level: EducationLevel | 'all') => void;
+    classroomsByLevel: Record<EducationLevel, Classroom[]>;
+    sections: { id: string; name: string; gradeCode: string; educationLevel: EducationLevel }[];
+    selectedSectionId: string | null;
+    setSelectedSectionId: (id: string) => void;
+    palette: ThemePalette;
+  }) => (
+    <>
+      {/* Education Level Filter */}
+      {classroomsData && classroomsData.length > 0 && (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} className="mb-3 px-3">
+          <Pressable
+            onPress={() => setEducationLevelFilter('all')}
+            className="mr-2 rounded-full px-4 py-2"
+            style={{
+              backgroundColor: educationLevelFilter === 'all' ? palette.primary : palette.cardSoft,
+            }}>
+            <Text
+              className="font-n-bold text-sm"
+              style={{ color: educationLevelFilter === 'all' ? '#FFFFFF' : palette.textMuted }}>
+              All Levels
+            </Text>
+          </Pressable>
+          {EDUCATION_LEVEL_ORDER.map((level) => {
+            const levelClassrooms = classroomsByLevel[level];
+            const hasClassrooms = levelClassrooms && levelClassrooms.length > 0;
+            if (!hasClassrooms) return null;
+            return (
+              <Pressable
+                key={level}
+                onPress={() => setEducationLevelFilter(level)}
+                className="mr-2 rounded-full px-4 py-2"
+                style={{
+                  backgroundColor:
+                    educationLevelFilter === level ? palette.primary : palette.cardSoft,
+                }}>
+                <Text
+                  className="font-n-bold text-sm"
+                  style={{
+                    color: educationLevelFilter === level ? '#FFFFFF' : palette.textMuted,
+                  }}>
+                  {EDUCATION_LEVEL_LABELS[level]}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+      )}
+
+      {/* Section Picker - Grouped by Education Level */}
+      {sections.length > 0 && (
+        <View className="mb-6">
+          {educationLevelFilter === 'all' ? (
+            EDUCATION_LEVEL_ORDER.map((level) => {
+              const levelSections = sections.filter((s) => s.educationLevel === level);
+              if (levelSections.length === 0) return null;
+              return (
+                <View key={level} className="mb-3 px-2">
+                  <Text
+                    className="mb-2 px-3 font-n-bold text-[10px] uppercase tracking-widest"
+                    style={{ color: palette.textMuted }}>
+                    {EDUCATION_LEVEL_LABELS[level]}
+                  </Text>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} className="px-3">
+                    {levelSections.map((section) => (
+                      <SectionButton
+                        key={section.id}
+                        section={section}
+                        palette={palette}
+                        selected={selectedSectionId === section.id}
+                        onPress={() => setSelectedSectionId(section.id)}
+                      />
+                    ))}
+                  </ScrollView>
+                </View>
+              );
+            })
+          ) : (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} className="px-3">
+              {sections.map((section) => (
+                <SectionButton
+                  key={section.id}
+                  section={section}
+                  palette={palette}
+                  selected={selectedSectionId === section.id}
+                  onPress={() => setSelectedSectionId(section.id)}
+                />
+              ))}
+            </ScrollView>
+          )}
+        </View>
+      )}
+    </>
+  )
+);
+
+// Format a check-in timestamp as "8:12 AM"; falls back to the raw string.
+const formatCheckInTime = (timeString: string): string => {
+  try {
+    return format(new Date(timeString), 'h:mm a');
+  } catch {
+    return timeString;
+  }
+};
+
+// One roster row — always interactive (tap a letter to set status), grouped
+// with siblings inside a single card (see `rosterCard`) with hairline
+// dividers between rows rather than each student getting its own box.
+const StudentRow = memo(
+  ({
+    record,
+    onUpdate,
+    isLast,
+    palette,
+  }: {
+    record: LocalAttendanceRecord;
+    onUpdate: (studentId: string, status: AttendanceStatus) => void;
+    isLast: boolean;
     palette: ThemePalette;
   }) => {
-    if (status === 'none') {
-      return (
-        <View className="rounded-lg px-3 py-1.5" style={{ backgroundColor: palette.cardSoft }}>
-          <Text className="font-n-semibold text-xs" style={{ color: palette.textMuted }}>
-            Not recorded
-          </Text>
-        </View>
-      );
-    }
-
-    const config = {
-      present: { bg: 'bg-emerald-100', text: 'text-emerald-700', label: 'Present' },
-      late: { bg: 'bg-amber-100', text: 'text-amber-700', label: 'Late' },
-      absent: { bg: 'bg-red-100', text: 'text-red-700', label: 'Absent' },
-    }[status] || { bg: 'bg-gray-100', text: 'text-gray-500', label: status };
-
-    // Format check-in time
-    const formatTime = (timeString: string): string => {
-      try {
-        const date = new Date(timeString);
-        return format(date, 'h:mm a');
-      } catch {
-        return timeString;
-      }
-    };
+    const student = record.student;
+    const accentColor =
+      STATUS_OPTIONS.find((opt) => opt.key === record.status)?.color ?? palette.border;
 
     return (
-      <View className={`${config.bg} flex-row items-center rounded-lg px-3 py-1.5`}>
-        <Text className={`${config.text} font-n-bold text-xs`}>{config.label}</Text>
-        {checkInTime && (
-          <Text className={`${config.text} ml-1.5 font-n-medium text-xs`}>
-            • {formatTime(checkInTime)}
-          </Text>
+      <View
+        style={[
+          styles.rosterRow,
+          !isLast && { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: palette.border },
+        ]}>
+        <View style={[styles.rosterAccent, { backgroundColor: accentColor }]} />
+        {student.photoUrl ? (
+          <Image source={{ uri: student.photoUrl }} style={styles.rosterAvatar} />
+        ) : (
+          <View style={[styles.rosterAvatar, { backgroundColor: palette.cardSoft, alignItems: 'center', justifyContent: 'center' }]}>
+            <Ionicons name="person" size={18} color={palette.textMuted} />
+          </View>
         )}
+        <View style={styles.rosterInfo}>
+          <Text style={[styles.rosterName, { color: palette.text }]} numberOfLines={1}>
+            {student.firstName} {student.lastName}
+          </Text>
+          <Text style={[styles.rosterMeta, { color: palette.textMuted }]} numberOfLines={1}>
+            {[student.grade?.code, student.section?.name].filter(Boolean).join(' ')}
+            {record.checkInTime ? ` • ${formatCheckInTime(record.checkInTime)}` : ''}
+          </Text>
+        </View>
+
+        <View style={styles.statusSelector}>
+          {STATUS_OPTIONS.map((opt) => {
+            const isActive = record.status === opt.key;
+            return (
+              <TouchableOpacity
+                key={opt.key}
+                onPress={() => onUpdate(student.id, isActive ? 'none' : opt.key)}
+                activeOpacity={0.75}
+                style={[
+                  styles.statusPillCompact,
+                  { backgroundColor: isActive ? opt.color : opt.color + '15' },
+                ]}
+                hitSlop={4}>
+                <Text
+                  style={[
+                    styles.statusPillCompactLetter,
+                    { color: isActive ? '#fff' : opt.color },
+                  ]}>
+                  {opt.letter}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
       </View>
     );
   }
 );
 
-const StudentCard = memo(
+// Shared card for both the pending "Permission Requests" and "Active
+// Permissions" lists — only the footer action(s) differ between the two.
+const PermissionCard = memo(
   ({
-    record,
-    onUpdate,
-    isEditMode,
+    permission,
+    studentName,
     palette,
+    onPress,
+    footer,
   }: {
-    record: LocalAttendanceRecord;
-    onUpdate: (studentId: string, status: AttendanceStatus) => void;
-    isEditMode: boolean;
+    permission: ApiPermission;
+    studentName: string;
     palette: ThemePalette;
+    onPress: () => void;
+    footer: React.ReactNode;
   }) => {
-    const student = record.student;
+    const permAccent =
+      permission.status === 'APPROVED'
+        ? '#10B981'
+        : permission.status === 'PENDING'
+          ? '#F59E0B'
+          : '#94A3B8';
+    const requestedByLabel =
+      permission.requestedBy?.charAt(0) + permission.requestedBy?.slice(1).toLowerCase();
+    const isRecurring = permission.permissionType === 'RECURRING';
+    const scheduleDays = permission.schedule?.days ?? [];
+    const hasTimeWindow = !!permission.fromTime && !!permission.toTime;
 
     return (
-      <View className="mb-2 rounded-2xl p-3" style={{ backgroundColor: palette.card }}>
-        <View className="flex-row items-center">
-          {student.photoUrl ? (
-            <Image source={{ uri: student.photoUrl }} className="h-12 w-12 rounded-xl" />
-          ) : (
+      <Pressable
+        onPress={onPress}
+        className="mb-4 overflow-hidden rounded-[28px] py-5 pl-6 pr-5 active:opacity-80"
+        style={[
+          { backgroundColor: palette.card },
+          Platform.select({
+            ios: {
+              shadowColor: palette.text,
+              shadowOffset: { width: 0, height: 4 },
+              shadowOpacity: 0.06,
+              shadowRadius: 14,
+            },
+            android: { elevation: 2 },
+          }),
+        ]}>
+        <View
+          style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: 3, backgroundColor: permAccent }}
+        />
+        {/* Top Row: Student & Status */}
+        <View className="mb-4 flex-row items-start justify-between">
+          <View className="flex-1 flex-row items-center">
             <View
-              className="h-12 w-12 items-center justify-center rounded-xl"
-              style={{ backgroundColor: palette.cardSoft }}>
-              <Ionicons name="person" size={20} color={palette.textMuted} />
+              className="h-12 w-12 items-center justify-center rounded-2xl"
+              style={{
+                backgroundColor: palette.primary + '14',
+                borderWidth: 1,
+                borderColor: palette.primary + '30',
+              }}>
+              <Ionicons name="person-outline" size={24} color={palette.primary} />
             </View>
-          )}
-          <View className="ml-3 flex-1">
-            <Text className="text-md font-n-bold" style={{ color: palette.text }}>
-              {student.firstName} {student.lastName}
-            </Text>
-            <View className="flex-row flex-wrap items-center">
-              <Text className="text-xs" style={{ color: palette.textMuted }}>
-                {student.grade?.name} • {student.section?.name}
+            <View className="ml-3 flex-1">
+              <Text
+                className="font-n-black text-lg tracking-tight"
+                style={{ color: palette.text }}
+                numberOfLines={1}>
+                {studentName}
+              </Text>
+              <Text
+                className="font-n-bold text-[10px] uppercase tracking-widest"
+                style={{ color: palette.textMuted }}>
+                {permission.permissionType === 'ONE_TIME' ? 'One-Time' : 'Recurring'} Permission
+                {permission.requestedBy ? ` • Requested by ${requestedByLabel}` : ''}
               </Text>
             </View>
           </View>
-          {isEditMode ? (
-            // Edit mode: show status buttons
-            <View className="flex-row gap-2">
-              {[
-                { status: 'present' as AttendanceStatus, icon: 'checkmark', color: 'green' },
-                { status: 'late' as AttendanceStatus, icon: 'time-outline', color: 'amber' },
-                { status: 'absent' as AttendanceStatus, icon: 'close', color: 'red' },
-              ].map((item) => {
-                const isActive = record.status === item.status;
-                return (
-                  <TouchableOpacity
-                    key={item.status}
-                    onPress={() => onUpdate(student.id, isActive ? 'none' : item.status)}
-                    activeOpacity={0.7}
-                    style={[
-                      styles.statusButton,
-                      isActive
-                        ? styles[
-                            `statusButtonActive${item.color.charAt(0).toUpperCase() + item.color.slice(1)}` as keyof typeof styles
-                          ]
-                        : styles.statusButtonInactive,
-                    ]}
-                    hitSlop={4}>
-                    <Ionicons
-                      name={item.icon as any}
-                      size={16}
-                      color={isActive ? '#fff' : '#9ca3af'}
-                    />
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-          ) : (
-            // View mode: show status badge with check-in time
-            <StatusBadge
-              status={record.status}
-              checkInTime={record.checkInTime}
-              palette={palette}
-            />
-          )}
+          <View
+            className={`rounded-full px-3 py-1 ${
+              permission.status === 'APPROVED'
+                ? 'bg-emerald-100'
+                : permission.status === 'PENDING'
+                  ? 'bg-amber-100'
+                  : 'bg-gray-100'
+            }`}>
+            <Text
+              className={`font-n-black text-[10px] uppercase ${
+                permission.status === 'APPROVED'
+                  ? 'text-emerald-700'
+                  : permission.status === 'PENDING'
+                    ? 'text-amber-700'
+                    : 'text-gray-700'
+              }`}>
+              {permission.status === 'APPROVED' ? 'Active' : permission.status}
+            </Text>
+          </View>
         </View>
-      </View>
+
+        {/* Details Box */}
+        <View className="mb-4 rounded-2xl p-4" style={{ backgroundColor: palette.cardSoft }}>
+          <View className="mb-2 flex-row items-center">
+            <Ionicons name="document-text-outline" size={14} color={palette.textMuted} />
+            <Text
+              className="ml-2 font-n-bold text-sm"
+              style={{ color: palette.text }}
+              numberOfLines={2}>
+              {permission.title}: {permission.reason}
+            </Text>
+          </View>
+
+          {isRecurring && (
+            <View className="mb-2 flex-row items-center">
+              <Ionicons name="repeat-outline" size={14} color={palette.textMuted} />
+              <View className="ml-2 flex-row flex-wrap gap-1">
+                {WEEKDAY_LABELS.map((label, day) => {
+                  const isOn = scheduleDays.includes(day);
+                  return (
+                    <View
+                      key={day}
+                      className="rounded-md px-1.5 py-0.5"
+                      style={{ backgroundColor: isOn ? permAccent + '20' : 'transparent' }}>
+                      <Text
+                        className="font-n-bold text-[10px]"
+                        style={{ color: isOn ? permAccent : palette.textMuted }}>
+                        {label.slice(0, 2)}
+                      </Text>
+                    </View>
+                  );
+                })}
+              </View>
+            </View>
+          )}
+
+          <View className="flex-row items-center">
+            <Ionicons name="time-outline" size={14} color={palette.textMuted} />
+            <Text className="ml-2 font-n-semibold text-xs" style={{ color: palette.textMuted }}>
+              {hasTimeWindow
+                ? `${isRecurring ? 'Daily' : 'Valid'}: ${permission.fromTime} - ${permission.toTime}`
+                : isRecurring
+                  ? 'All day'
+                  : 'No time window set'}
+            </Text>
+          </View>
+        </View>
+
+        {/* Footer */}
+        <View className="flex-row items-center justify-between pt-2">
+          <View>
+            <Text className="font-n-bold text-[10px] uppercase" style={{ color: palette.textMuted }}>
+              Issued At
+            </Text>
+            <Text className="font-n-medium text-[11px]" style={{ color: palette.textMuted }}>
+              {format(new Date(permission.createdAt), 'MMM d, yyyy h:mm a')}
+            </Text>
+          </View>
+          {footer}
+        </View>
+      </Pressable>
     );
   }
 );
@@ -454,6 +686,9 @@ const PermissionDetailsModal = memo(
     onClose,
     onRevoke,
     isRevoking,
+    onApprove,
+    onReject,
+    isUpdatingStatus,
     palette,
     isDark,
   }: {
@@ -463,6 +698,9 @@ const PermissionDetailsModal = memo(
     onClose: () => void;
     onRevoke: () => void;
     isRevoking: boolean;
+    onApprove: () => void;
+    onReject: () => void;
+    isUpdatingStatus: boolean;
     palette: ThemePalette;
     isDark: boolean;
   }) => {
@@ -492,9 +730,9 @@ const PermissionDetailsModal = memo(
             <View
               className="mb-4 rounded-2xl p-4"
               style={{
-                backgroundColor: isDark ? '#0F1D42' : '#EFF6FF',
+                backgroundColor: palette.primary + '14',
                 borderWidth: 1,
-                borderColor: isDark ? '#1D4ED8' : '#BFDBFE',
+                borderColor: palette.primary + '30',
               }}>
               <Text className="mb-2 font-n-bold text-[10px] uppercase tracking-widest text-blue-400">
                 Student Information
@@ -514,7 +752,7 @@ const PermissionDetailsModal = memo(
                     {studentName}
                   </Text>
                   <Text className="text-sm" style={{ color: palette.textMuted }}>
-                    {student?.grade?.name || 'N/A'} • {student?.section?.name || 'N/A'}
+                    {student?.grade?.code || 'N/A'} {student?.section?.name || 'N/A'}
                   </Text>
                   {student?.studentId && (
                     <Text className="mt-0.5 text-xs" style={{ color: palette.textMuted }}>
@@ -597,10 +835,41 @@ const PermissionDetailsModal = memo(
                     Time
                   </Text>
                   <Text className="font-n-semibold" style={{ color: palette.text }}>
-                    {permission.fromTime} - {permission.toTime}
+                    {permission.fromTime && permission.toTime
+                      ? `${permission.fromTime} - ${permission.toTime}`
+                      : 'All day'}
                   </Text>
                 </View>
               </View>
+
+              {permission.permissionType === 'RECURRING' && (
+                <View className="mb-3">
+                  <Text className="mb-1 font-n-bold text-xs" style={{ color: palette.textMuted }}>
+                    Days
+                  </Text>
+                  <View className="flex-row flex-wrap gap-1.5">
+                    {WEEKDAY_LABELS.map((label, day) => {
+                      const isOn = (permission.schedule?.days ?? []).includes(day);
+                      return (
+                        <View
+                          key={day}
+                          className="rounded-lg px-2 py-1"
+                          style={{
+                            backgroundColor: isOn ? palette.primary + '18' : palette.card,
+                            borderWidth: 1,
+                            borderColor: isOn ? palette.primary + '40' : palette.border,
+                          }}>
+                          <Text
+                            className="font-n-bold text-[11px]"
+                            style={{ color: isOn ? palette.primary : palette.textMuted }}>
+                            {label.slice(0, 3)}
+                          </Text>
+                        </View>
+                      );
+                    })}
+                  </View>
+                </View>
+              )}
 
               {permission.remarks && (
                 <View>
@@ -653,16 +922,39 @@ const PermissionDetailsModal = memo(
                   Close
                 </Text>
               </Pressable>
-              <Pressable
-                onPress={onRevoke}
-                disabled={isRevoking}
-                className={`flex-1 items-center rounded-2xl bg-red-500 py-4 ${
-                  isRevoking ? 'opacity-70' : ''
-                }`}>
-                <Text className="font-n-bold text-white">
-                  {isRevoking ? 'Revoking...' : 'Revoke Permission'}
-                </Text>
-              </Pressable>
+              {permission.status === 'PENDING' ? (
+                <>
+                  <Pressable
+                    onPress={onReject}
+                    disabled={isUpdatingStatus}
+                    className={`flex-1 items-center rounded-2xl bg-red-500 py-4 ${
+                      isUpdatingStatus ? 'opacity-70' : ''
+                    }`}>
+                    <Text className="font-n-bold text-white">Reject</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={onApprove}
+                    disabled={isUpdatingStatus}
+                    className={`flex-1 items-center rounded-2xl bg-emerald-500 py-4 ${
+                      isUpdatingStatus ? 'opacity-70' : ''
+                    }`}>
+                    <Text className="font-n-bold text-white">
+                      {isUpdatingStatus ? 'Approving...' : 'Approve'}
+                    </Text>
+                  </Pressable>
+                </>
+              ) : permission.status === 'APPROVED' ? (
+                <Pressable
+                  onPress={onRevoke}
+                  disabled={isRevoking}
+                  className={`flex-1 items-center rounded-2xl bg-red-500 py-4 ${
+                    isRevoking ? 'opacity-70' : ''
+                  }`}>
+                  <Text className="font-n-bold text-white">
+                    {isRevoking ? 'Revoking...' : 'Revoke Permission'}
+                  </Text>
+                </Pressable>
+              ) : null}
             </View>
           </View>
         </View>
@@ -721,7 +1013,6 @@ export default function Manage() {
   );
   const [hasChanges, setHasChanges] = useState(false);
   const [selectedPermission, setSelectedPermission] = useState<ApiPermission | null>(null);
-  const [isEditMode, setIsEditMode] = useState(false);
   const hasAppliedDeepLinkRef = useRef(false);
   const deepLinkedPermissionId = params.permissionId ? String(params.permissionId) : '';
   const { data: deepLinkedPermission } = usePermission(deepLinkedPermissionId);
@@ -782,9 +1073,10 @@ export default function Manage() {
         id: c.section.id,
         name: c.section.name,
         gradeName: c.section.grade.name,
+        gradeCode: c.section.grade.code,
         educationLevel: c.section.grade.educationLevel,
       }))
-      .sort((a, b) => a.name.localeCompare(b.name));
+      .sort((a, b) => a.gradeCode.localeCompare(b.gradeCode) || a.name.localeCompare(b.name));
   }, [classroomsData, educationLevelFilter]);
 
   // Get students for selected section with attendance data
@@ -801,6 +1093,7 @@ export default function Manage() {
         grade: {
           id: classroom.section.grade.id,
           name: classroom.section.grade.name,
+          code: classroom.section.grade.code,
           educationLevel: classroom.section.grade.educationLevel,
         },
         section: {
@@ -857,9 +1150,25 @@ export default function Manage() {
     limit: 50,
   });
 
+  // Pending permission requests — staff/admin-created permissions
+  // auto-approve, so anything sitting PENDING is (in practice) a parent's
+  // request awaiting review.
+  const {
+    data: pendingPermissionsData,
+    isLoading: isLoadingPendingPermissions,
+    refetch: refetchPendingPermissions,
+  } = usePermissions({
+    status: 'PENDING',
+    limit: 50,
+  });
+  const pendingPermissions = pendingPermissionsData?.data ?? [];
+
   useEffect(() => {
-    if (String(params.activityTab || '').toLowerCase() === 'permissions') {
+    const tab = String(params.activityTab || '').toLowerCase();
+    if (tab === 'permissions') {
       setActiveTab('Permissions');
+    } else if (tab === 'attendance') {
+      setActiveTab('Attendance');
     }
   }, [params.activityTab]);
 
@@ -879,6 +1188,8 @@ export default function Manage() {
   const markBulkAttendance = useMarkBulkAttendance();
   const createPermission = useCreatePermission();
   const revokePermission = useRevokePermission();
+  const approvePermission = useApprovePermission();
+  const rejectPermission = useRejectPermission();
 
   // Set initial section when sections are loaded
   useEffect(() => {
@@ -953,6 +1264,19 @@ export default function Manage() {
       Alert.alert('Error', 'Failed to save attendance. Please try again.');
     }
   }, [localAttendance, selectedDate, markBulkAttendance, refetchClassrooms, refetchSummary]);
+
+  // Discard unsaved attendance edits, reverting every record to whatever it
+  // was before this session's edits.
+  const handleCancelChanges = useCallback(() => {
+    setLocalAttendance((prev) => {
+      const reverted = new Map<string, LocalAttendanceRecord>();
+      prev.forEach((record, studentId) => {
+        reverted.set(studentId, { ...record, status: record.originalStatus, isEdited: false });
+      });
+      return reverted;
+    });
+    setHasChanges(false);
+  }, []);
 
   // Handle permission creation from form
   const handleGrantPermission = useCallback(
@@ -1045,6 +1369,49 @@ export default function Manage() {
     [revokePermission, refetchPermissions]
   );
 
+  // Approve a parent's pending permission request
+  const handleApprovePermission = useCallback(
+    async (permissionId: string) => {
+      try {
+        await approvePermission.mutateAsync({ id: permissionId });
+        setSelectedPermission(null);
+        refetchPendingPermissions();
+        refetchPermissions();
+      } catch (error) {
+        Alert.alert('Error', 'Failed to approve the request. Please try again.');
+      }
+    },
+    [approvePermission, refetchPendingPermissions, refetchPermissions]
+  );
+
+  // Reject a parent's pending permission request (with confirmation)
+  const handleRejectPermission = useCallback(
+    (permissionId: string, studentName: string) => {
+      Alert.alert(
+        'Reject Request',
+        `Reject ${studentName}'s permission request?`,
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Reject',
+            style: 'destructive',
+            onPress: async () => {
+              try {
+                await rejectPermission.mutateAsync({ id: permissionId });
+                setSelectedPermission(null);
+                refetchPendingPermissions();
+                refetchPermissions();
+              } catch (error) {
+                Alert.alert('Error', 'Failed to reject the request. Please try again.');
+              }
+            },
+          },
+        ]
+      );
+    },
+    [rejectPermission, refetchPendingPermissions, refetchPermissions]
+  );
+
   // Get filtered attendance records
   const filteredRecords = useMemo(() => {
     return Array.from(localAttendance.values());
@@ -1057,6 +1424,7 @@ export default function Manage() {
         present: summaryData.present,
         late: summaryData.late,
         absent: summaryData.absent,
+        excused: summaryData.excused,
       };
     }
 
@@ -1066,11 +1434,12 @@ export default function Manage() {
       present: records.filter((r) => r.status === 'present').length,
       late: records.filter((r) => r.status === 'late').length,
       absent: records.filter((r) => r.status === 'absent').length,
+      excused: records.filter((r) => r.status === 'excused').length,
     };
   }, [summaryData, localAttendance]);
 
   const isLoading = isLoadingClassrooms;
-  const isSaving = markBulkAttendance.isPending && isEditMode;
+  const isSaving = markBulkAttendance.isPending;
 
   return (
     <SafeAreaView
@@ -1080,28 +1449,22 @@ export default function Manage() {
       <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
 
       {/* Header */}
-      <View className="flex-row items-end justify-between px-6 pb-2 pt-4">
+      <View className="flex-row items-end justify-between px-6">
         <View>
-          <Text className="font-header text-2xl" style={{ color: palette.text }}>
+          <Text style={{ fontFamily: 'Cabinet-Bold', fontSize: 24, letterSpacing: -0.5, color: palette.text }}>
             Manage
-          </Text>
-          <Text
-            className="mb-1 font-n-bold text-xs uppercase tracking-widest"
-            style={{ color: palette.textMuted }}>
-            {format(selectedDate, 'EEEE, MMMM d, yyyy')}
           </Text>
         </View>
         <Pressable
           onPress={() => setShowCalendar(true)}
-          className="rounded-full border p-3 shadow-sm active:opacity-70"
-          style={{ backgroundColor: palette.card, borderColor: palette.border }}>
+          className="rounded-full p-3 active:opacity-70">
           <Ionicons name="calendar-outline" size={22} color={palette.text} />
         </Pressable>
       </View>
 
       {/* Tabs */}
       <View className="px-6 py-4">
-        <View className="flex-row rounded-xl p-1" style={{ backgroundColor: palette.cardSoft }}>
+        <View className="flex-row rounded-full p-1" style={{ backgroundColor: palette.cardSoft }}>
           <TabButton
             title="Attendance"
             active={activeTab === 'Attendance'}
@@ -1122,146 +1485,47 @@ export default function Manage() {
         contentContainerStyle={{ paddingBottom: 160 }}>
         {activeTab === 'Attendance' ? (
           <View>
-            {/* Stats Cards */}
-            <View
-              className="mb-6 flex-row justify-between border-b"
-              style={{ borderColor: palette.border }}>
-              {[
-                { label: 'Present', val: stats.present, color: 'text-emerald-500' },
-                { label: 'Late', val: stats.late, color: 'text-amber-500' },
-                { label: 'Absent', val: stats.absent, color: 'text-red-500' },
-              ].map((item, i) => (
-                <View key={i} className="w-[30%] items-center p-4">
-                  <Text className={`font-n-black text-2xl ${item.color}`}>{item.val}</Text>
-                  <Text
-                    className="mt-1 font-n-bold text-[11px] uppercase"
-                    style={{ color: palette.textMuted }}>
-                    {item.label}
+            {/* P·A·L·E Stats */}
+            <View style={[styles.statsBar, { backgroundColor: palette.card, shadowColor: palette.text }]}>
+              {STATUS_OPTIONS.map((opt) => (
+                <View key={opt.key} style={styles.statsBarItem}>
+                  <View style={[styles.statsBarBadge, { backgroundColor: opt.color + '18' }]}>
+                    <Text style={[styles.statsBarBadgeLetter, { color: opt.color }]}>{opt.letter}</Text>
+                  </View>
+                  <Text style={[styles.statsBarValue, { color: palette.text }]}>
+                    {stats[opt.key as keyof typeof stats] ?? 0}
                   </Text>
+                  <Text style={[styles.statsBarLabel, { color: palette.textMuted }]}>{opt.label}</Text>
                 </View>
               ))}
             </View>
 
-            {/* Education Level Filter */}
-            {classroomsData && classroomsData.length > 0 && (
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} className="mb-3 px-6">
-                <Pressable
-                  onPress={() => setEducationLevelFilter('all')}
-                  className="mr-2 rounded-xl px-4 py-2"
-                  style={{
-                    backgroundColor:
-                      educationLevelFilter === 'all' ? palette.primary : palette.cardSoft,
-                  }}>
-                  <Text
-                    className="font-n-bold text-sm"
-                    style={{
-                      color: educationLevelFilter === 'all' ? '#FFFFFF' : palette.textMuted,
-                    }}>
-                    All Levels
-                  </Text>
-                </Pressable>
-                {EDUCATION_LEVEL_ORDER.map((level) => {
-                  const levelClassrooms = (
-                    classroomsByLevel as Record<EducationLevel, Classroom[]>
-                  )[level];
-                  const hasClassrooms = levelClassrooms && levelClassrooms.length > 0;
-                  if (!hasClassrooms) return null;
-                  return (
-                    <Pressable
-                      key={level}
-                      onPress={() => setEducationLevelFilter(level)}
-                      className="mr-2 rounded-xl px-4 py-2"
-                      style={{
-                        backgroundColor:
-                          educationLevelFilter === level ? palette.primary : palette.cardSoft,
-                      }}>
-                      <Text
-                        className="font-n-bold text-sm"
-                        style={{
-                          color: educationLevelFilter === level ? '#FFFFFF' : palette.textMuted,
-                        }}>
-                        {EDUCATION_LEVEL_LABELS[level]}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </ScrollView>
-            )}
-
-            {/* Section Picker - Grouped by Education Level */}
-            {sections.length > 0 && (
-              <View className="mb-6">
-                {educationLevelFilter === 'all' ? (
-                  // Group sections by education level when showing all
-                  EDUCATION_LEVEL_ORDER.map((level) => {
-                    const levelSections = sections.filter(
-                      (s: { educationLevel: EducationLevel }) => s.educationLevel === level
-                    );
-                    if (levelSections.length === 0) return null;
-                    return (
-                      <View key={level} className="mb-3">
-                        <Text
-                          className="mb-2 px-6 font-n-bold text-[10px] uppercase tracking-widest"
-                          style={{ color: palette.textMuted }}>
-                          {EDUCATION_LEVEL_LABELS[level]}
-                        </Text>
-                        <ScrollView
-                          horizontal
-                          showsHorizontalScrollIndicator={false}
-                          className="px-6">
-                          {levelSections.map((section: { id: string; name: string }) => (
-                            <SectionButton
-                              key={section.id}
-                              section={section}
-                              palette={palette}
-                              selected={selectedSectionId === section.id}
-                              onPress={() => setSelectedSectionId(section.id)}
-                            />
-                          ))}
-                        </ScrollView>
-                      </View>
-                    );
-                  })
-                ) : (
-                  // Show flat list when filtered by specific level
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false} className="px-6">
-                    {sections.map((section: { id: string; name: string }) => (
-                      <SectionButton
-                        key={section.id}
-                        section={section}
-                        palette={palette}
-                        selected={selectedSectionId === section.id}
-                        onPress={() => setSelectedSectionId(section.id)}
-                      />
-                    ))}
-                  </ScrollView>
-                )}
-              </View>
-            )}
+            <LevelSectionPicker
+              classroomsData={classroomsData}
+              educationLevelFilter={educationLevelFilter}
+              setEducationLevelFilter={setEducationLevelFilter}
+              classroomsByLevel={classroomsByLevel as Record<EducationLevel, Classroom[]>}
+              sections={sections}
+              selectedSectionId={selectedSectionId}
+              setSelectedSectionId={setSelectedSectionId}
+              palette={palette}
+            />
 
             {/* Student Roster */}
-            <View className="px-6">
+            <View className="px-3">
               <View className="mb-4 flex-row items-center justify-between">
                 <Text className="font-n-bold text-xl" style={{ color: palette.text }}>
-                  {sections.find((s) => s.id === selectedSectionId)?.name || 'All'} - Students
+                  {(() => {
+                    const sec = sections.find((s) => s.id === selectedSectionId);
+                    return sec ? `${sec.gradeCode} ${sec.name}` : 'All';
+                  })()}{' '}
+                  - Students
                 </Text>
-                <Pressable
-                  onPress={() => {
-                    setIsEditMode(!isEditMode);
-                  }}
-                  className="flex-row items-center rounded-xl px-4 py-2"
-                  style={{ backgroundColor: isEditMode ? palette.primary : palette.cardSoft }}>
-                  <Ionicons
-                    name={isEditMode ? 'checkmark-circle' : 'pencil'}
-                    size={16}
-                    color={isEditMode ? '#fff' : '#6b7280'}
-                  />
-                  <Text
-                    className="ml-1.5 font-n-bold text-sm"
-                    style={{ color: isEditMode ? '#FFFFFF' : palette.textMuted }}>
-                    {isEditMode ? 'Done' : 'Edit'}
+                {filteredRecords.length > 0 && (
+                  <Text className="font-n-medium text-xs" style={{ color: palette.textMuted }}>
+                    {filteredRecords.length} student{filteredRecords.length === 1 ? '' : 's'}
                   </Text>
-                </Pressable>
+                )}
               </View>
 
               {isLoading ? (
@@ -1273,15 +1537,17 @@ export default function Manage() {
                   palette={palette}
                 />
               ) : (
-                filteredRecords.map((record) => (
-                  <StudentCard
-                    key={record.studentId}
-                    record={record}
-                    palette={palette}
-                    onUpdate={updateAttendance}
-                    isEditMode={isEditMode}
-                  />
-                ))
+                <View style={[styles.rosterCard, { backgroundColor: palette.card, borderColor: palette.border }]}>
+                  {filteredRecords.map((record, i) => (
+                    <StudentRow
+                      key={record.studentId}
+                      record={record}
+                      palette={palette}
+                      onUpdate={updateAttendance}
+                      isLast={i === filteredRecords.length - 1}
+                    />
+                  ))}
+                </View>
               )}
             </View>
           </View>
@@ -1289,7 +1555,7 @@ export default function Manage() {
           <View className="px-6">
             {/* Permission Tools */}
             <View
-              className="mb-6 rounded-xl p-6"
+              className="mb-6 rounded-2xl p-6"
               style={{
                 backgroundColor: palette.card,
                 borderWidth: 1,
@@ -1312,8 +1578,69 @@ export default function Manage() {
               </View>
             </View>
 
+            {/* Permission Requests — pending, awaiting staff review (in
+                practice always parent-submitted, since staff/admin requests
+                auto-approve) */}
+            <View className="mb-1 flex-row items-center gap-2">
+              <Text className="font-n-bold text-xl" style={{ color: palette.text }}>
+                Permission Requests
+              </Text>
+              {pendingPermissions.length > 0 && (
+                <View className="rounded-full bg-amber-100 px-2.5 py-0.5">
+                  <Text className="font-n-black text-xs text-amber-700">
+                    {pendingPermissions.length}
+                  </Text>
+                </View>
+              )}
+            </View>
+            <Text className="mb-4 text-xs" style={{ color: palette.textMuted }}>
+              Requests from parents awaiting your approval
+            </Text>
+
+            {isLoadingPendingPermissions ? (
+              <LoadingState palette={palette} />
+            ) : pendingPermissions.length === 0 ? (
+              <EmptyState
+                icon="checkmark-done-outline"
+                message="No pending requests"
+                palette={palette}
+              />
+            ) : (
+              pendingPermissions.map((permission: ApiPermission) => {
+                const studentName = permission.student
+                  ? `${permission.student.firstName} ${permission.student.lastName}`
+                  : allStudents?.find((s) => s.id === permission.studentId)?.fullName || 'Student';
+
+                return (
+                  <PermissionCard
+                    key={permission.id}
+                    permission={permission}
+                    studentName={studentName}
+                    palette={palette}
+                    onPress={() => setSelectedPermission(permission)}
+                    footer={
+                      <View className="flex-row gap-2">
+                        <Pressable
+                          onPress={() => handleRejectPermission(permission.id, studentName)}
+                          disabled={rejectPermission.isPending}
+                          className="rounded-xl bg-red-50 px-4 py-2">
+                          <Text className="font-n-bold text-xs text-red-500">Reject</Text>
+                        </Pressable>
+                        <Pressable
+                          onPress={() => handleApprovePermission(permission.id)}
+                          disabled={approvePermission.isPending}
+                          className="rounded-xl bg-emerald-50 px-4 py-2">
+                          <Text className="font-n-bold text-xs text-emerald-600">Approve</Text>
+                        </Pressable>
+                      </View>
+                    }
+                  />
+                );
+              })
+            )}
+
             {/* Active Permissions */}
-            <Text className="mb-4 font-n-bold text-xl" style={{ color: palette.text }}>
+            <Text className="mb-4 mt-8 font-n-bold text-xl" style={{ color: palette.text }}>
               Active Permissions
             </Text>
 
@@ -1333,108 +1660,13 @@ export default function Manage() {
                   : allStudents?.find((s) => s.id === permission.studentId)?.fullName || 'Student';
 
                 return (
-                  <Pressable
+                  <PermissionCard
                     key={permission.id}
+                    permission={permission}
+                    studentName={studentName}
+                    palette={palette}
                     onPress={() => setSelectedPermission(permission)}
-                    className="mb-4 rounded-xl p-5 active:opacity-80"
-                    style={{
-                      backgroundColor: palette.card,
-                      borderWidth: 1,
-                      borderColor: palette.border,
-                    }}>
-                    {/* Top Row: Student & Status */}
-                    <View className="mb-4 flex-row items-start justify-between">
-                      <View className="flex-1 flex-row items-center">
-                        <View
-                          className="h-12 w-12 items-center justify-center rounded-2xl"
-                          style={{
-                            backgroundColor: isDark ? '#0F1D42' : '#EFF6FF',
-                            borderWidth: 1,
-                            borderColor: isDark ? '#1D4ED8' : '#BFDBFE',
-                          }}>
-                          <Ionicons name="person-outline" size={24} color={palette.primary} />
-                        </View>
-                        <View className="ml-3 flex-1">
-                          <Text
-                            className="font-n-black text-lg tracking-tight"
-                            style={{ color: palette.text }}
-                            numberOfLines={1}>
-                            {studentName}
-                          </Text>
-                          <Text
-                            className="font-n-bold text-[10px] uppercase tracking-widest"
-                            style={{ color: palette.textMuted }}>
-                            {permission.permissionType === 'ONE_TIME' ? 'One-Time' : 'Recurring'}{' '}
-                            Permission
-                          </Text>
-                        </View>
-                      </View>
-                      <View
-                        className={`rounded-full px-3 py-1 ${
-                          permission.status === 'APPROVED'
-                            ? 'bg-emerald-100'
-                            : permission.status === 'PENDING'
-                              ? 'bg-amber-100'
-                              : 'bg-gray-100'
-                        }`}>
-                        <Text
-                          className={`font-n-black text-[10px] uppercase ${
-                            permission.status === 'APPROVED'
-                              ? 'text-emerald-700'
-                              : permission.status === 'PENDING'
-                                ? 'text-amber-700'
-                                : 'text-gray-700'
-                          }`}>
-                          {permission.status === 'APPROVED' ? 'Active' : permission.status}
-                        </Text>
-                      </View>
-                    </View>
-
-                    {/* Details Box */}
-                    <View
-                      className="mb-4 rounded-2xl p-4"
-                      style={{
-                        backgroundColor: palette.cardSoft,
-                        borderWidth: 1,
-                        borderColor: palette.border,
-                      }}>
-                      <View className="mb-2 flex-row items-center">
-                        <Ionicons
-                          name="document-text-outline"
-                          size={14}
-                          color={palette.textMuted}
-                        />
-                        <Text
-                          className="ml-2 font-n-bold text-sm"
-                          style={{ color: palette.text }}
-                          numberOfLines={2}>
-                          {permission.title}: {permission.reason}
-                        </Text>
-                      </View>
-                      <View className="flex-row items-center">
-                        <Ionicons name="time-outline" size={14} color={palette.textMuted} />
-                        <Text
-                          className="ml-2 font-n-semibold text-xs"
-                          style={{ color: palette.textMuted }}>
-                          Valid: {permission.fromTime} - {permission.toTime}
-                        </Text>
-                      </View>
-                    </View>
-
-                    {/* Footer Info */}
-                    <View className="flex-row items-center justify-between pt-2">
-                      <View>
-                        <Text
-                          className="font-n-bold text-[10px] uppercase"
-                          style={{ color: palette.textMuted }}>
-                          Issued At
-                        </Text>
-                        <Text
-                          className="font-n-medium text-[11px]"
-                          style={{ color: palette.textMuted }}>
-                          {format(new Date(permission.createdAt), 'MMM d, yyyy h:mm a')}
-                        </Text>
-                      </View>
+                    footer={
                       <Pressable
                         onPress={() => handleRevokePermission(permission.id, studentName)}
                         disabled={revokePermission.isPending}
@@ -1443,8 +1675,8 @@ export default function Manage() {
                           {revokePermission.isPending ? 'Revoking...' : 'Revoke'}
                         </Text>
                       </Pressable>
-                    </View>
-                  </Pressable>
+                    }
+                  />
                 );
               })
             )}
@@ -1452,13 +1684,24 @@ export default function Manage() {
         )}
       </ScrollView>
 
-      {/* Floating Action Button */}
+      {/* Floating Action Bar */}
       {activeTab === 'Attendance' && filteredRecords.length > 0 && hasChanges && (
-        <View className="absolute bottom-32 left-6 right-6" style={{ zIndex: 10 }}>
+        <View className="absolute bottom-32 left-6 right-6 flex-row gap-3" style={{ zIndex: 10 }}>
+          <Pressable
+            onPress={handleCancelChanges}
+            disabled={isSaving}
+            className={`items-center justify-center rounded-xl px-5 py-5 ${
+              isSaving ? 'opacity-50' : 'active:opacity-80'
+            }`}
+            style={{ backgroundColor: palette.card, borderWidth: 1, borderColor: palette.border }}>
+            <Text className="font-n-bold text-base tracking-tight" style={{ color: palette.text }}>
+              Cancel
+            </Text>
+          </Pressable>
           <Pressable
             onPress={handleSaveAttendance}
             disabled={isSaving}
-            className={`items-center rounded-xl bg-main px-3 py-5 shadow-lg ${
+            className={`flex-1 items-center rounded-xl bg-main px-3 py-5 shadow-lg ${
               isSaving ? 'opacity-70' : 'active:opacity-90'
             }`}
             style={{
@@ -1523,81 +1766,84 @@ export default function Manage() {
           }
         }}
         isRevoking={revokePermission.isPending}
+        onApprove={() => {
+          if (selectedPermission) {
+            handleApprovePermission(selectedPermission.id);
+          }
+        }}
+        onReject={() => {
+          if (selectedPermission) {
+            const studentName = selectedPermission.student
+              ? `${selectedPermission.student.firstName} ${selectedPermission.student.lastName}`
+              : allStudents?.find((s) => s.id === selectedPermission.studentId)?.fullName ||
+                'Student';
+            handleRejectPermission(selectedPermission.id, studentName);
+          }
+        }}
+        isUpdatingStatus={approvePermission.isPending || rejectPermission.isPending}
       />
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  tabBarWrapper: {
-    position: 'absolute',
-    bottom: 0,
-    width: Dimensions.get('window').width,
-    height: 80,
-    backgroundColor: 'transparent',
+  statsBar: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginHorizontal: 20,
+    marginBottom: 24,
+    borderRadius: 22,
+    paddingVertical: 16,
+    paddingHorizontal: 8,
     ...Platform.select({
       ios: {
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: -3 },
+        shadowOffset: { width: 0, height: 6 },
         shadowOpacity: 0.06,
-        shadowRadius: 10,
+        shadowRadius: 16,
       },
-      android: { elevation: 20 },
+      android: { elevation: 2 },
     }),
   },
-  tabBarContent: { flex: 1, flexDirection: 'row', height: 95 },
-  tabGroup: {
-    flex: 1,
+  statsBarItem: { flex: 1, alignItems: 'center', gap: 6 },
+  statsBarBadge: {
+    width: 30,
+    height: 30,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  statsBarBadgeLetter: { fontSize: 13, fontWeight: '800', fontFamily: 'NunitoExtraBold' },
+  statsBarValue: { fontSize: 18, fontWeight: '800', fontFamily: 'NunitoExtraBold' },
+  statsBarLabel: { fontSize: 10, fontFamily: 'NunitoMedium' },
+
+  // Grouped roster — one bordered card per section, hairline-divided rows
+  // instead of a separate box per student (mirrors the parent portal's
+  // "My Children" list).
+  rosterCard: {
+    borderRadius: 20,
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
+  rosterRow: {
     flexDirection: 'row',
-    justifyContent: 'space-around',
-    alignItems: 'flex-start',
-    paddingTop: 18,
-  },
-  tabItem: { padding: 10 },
-  middleSpace: { width: 80, alignItems: 'center' },
-  circle: {
-    width: 66,
-    height: 66,
-    borderRadius: 33,
     alignItems: 'center',
-    justifyContent: 'center',
-    top: -25,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    gap: 10,
   },
-  circleInactive: {
-    backgroundColor: '#005ec4',
-    shadowColor: '#007AFF',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 5,
-    elevation: 5,
-  },
-  circleActive: {
-    backgroundColor: '#005ec4',
-    shadowColor: '#007AFF',
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.6,
-    shadowRadius: 15,
-    elevation: 2,
-    borderWidth: 2,
-    borderColor: '#ffffff',
-  },
-  statusButton: {
-    width: 32,
-    height: 32,
-    borderRadius: 9999,
+  rosterAccent: { width: 3, alignSelf: 'stretch', borderRadius: 2 },
+  rosterAvatar: { width: 34, height: 34, borderRadius: 10, overflow: 'hidden', flexShrink: 0 },
+  rosterInfo: { flex: 1 },
+  rosterName: { fontSize: 14, fontWeight: '700', fontFamily: 'NunitoBold' },
+  rosterMeta: { fontSize: 11, fontFamily: 'Nunito', marginTop: 1 },
+
+  statusSelector: { flexDirection: 'row', gap: 5 },
+  statusPillCompact: {
+    width: 28,
+    height: 28,
+    borderRadius: 9,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  statusButtonActiveGreen: {
-    backgroundColor: '#22C55E',
-  },
-  statusButtonActiveAmber: {
-    backgroundColor: '#F59E0B',
-  },
-  statusButtonActiveRed: {
-    backgroundColor: '#EF4444',
-  },
-  statusButtonInactive: {
-    backgroundColor: '#F3F4F6',
-  },
+  statusPillCompactLetter: { fontSize: 12, fontWeight: '800', fontFamily: 'NunitoExtraBold' },
 });

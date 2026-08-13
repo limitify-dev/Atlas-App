@@ -17,7 +17,9 @@ import { useRouter } from 'expo-router';
 import { format } from 'date-fns';
 import { useQuery } from '@tanstack/react-query';
 import { announcementsService, Announcement } from '@/api/services/announcements.service';
+import { useAuth } from '@/context/AuthContext';
 import { useTheme } from '@/context/ThemeContext';
+import { htmlToPlainText } from '@/components/ui/RichAnnouncementText';
 
 type Filter = 'All' | 'Unread' | 'Pinned';
 const FILTERS: Filter[] = ['All', 'Unread', 'Pinned'];
@@ -97,7 +99,7 @@ function AnnCard({
 
         {/* Preview */}
         <Text style={[ac.preview, { color: palette.textMuted }]} numberOfLines={2}>
-          {ann.content}
+          {htmlToPlainText(ann.content)}
         </Text>
 
         {/* Footer: audience pill + optional CTA */}
@@ -130,8 +132,10 @@ function AnnCard({
 /* ─── Screen ─────────────────────────────────────────────────── */
 export default function AnnouncementsListScreen() {
   const router = useRouter();
+  const { session } = useAuth();
   const { palette, isDark } = useTheme();
   const [activeFilter, setActiveFilter] = useState<Filter>('All');
+  const canCompose = session?.user?.role === 'ADMIN';
 
   const {
     data: announcementsData,
@@ -176,7 +180,7 @@ export default function AnnouncementsListScreen() {
 
   const handleCta = useCallback(async (ann: Announcement) => {
     if (ann.ctaType === 'BOOK_SESSION') { router.push('/(app)/parent/communication' as any); return; }
-    if (ann.ctaType === 'CHAT_TEACHER') { router.push('/(dm-modal)/contacts' as any); return; }
+    if (ann.ctaType === 'CHAT_TEACHER') { router.push('/(staff-modal)/contacts' as any); return; }
     if (ann.ctaType === 'CONSULTATION_DAY' || ann.ctaType === 'ACADEMICS_CONSULTATION') {
       router.push('/(app)/parent/academics/consultation-day' as any); return;
     }
@@ -193,10 +197,19 @@ export default function AnnouncementsListScreen() {
 
       {/* Header */}
       <View style={[sc.header, { borderBottomColor: palette.border }]}>
-        <TouchableOpacity style={sc.backBtn} onPress={() => router.back()}>
-          <Ionicons name="arrow-back" size={18} color={palette.text} />
-        </TouchableOpacity>
-        <Text style={[sc.headerTitle, { color: palette.text }]}>Announcements</Text>
+        {router.canGoBack() && (
+          <TouchableOpacity style={sc.backBtn} onPress={() => router.back()}>
+            <Ionicons name="arrow-back" size={18} color={palette.text} />
+          </TouchableOpacity>
+        )}
+        <Text
+          numberOfLines={1}
+          style={[
+            sc.headerTitle,
+            { color: palette.text, flex: 1, marginLeft: router.canGoBack() ? 4 : 0 },
+          ]}>
+          Announcements
+        </Text>
         <TouchableOpacity style={sc.backBtn} onPress={() => void refetch()}>
           {isRefetching ? (
             <ActivityIndicator size="small" color="#005EC4" />
@@ -204,6 +217,13 @@ export default function AnnouncementsListScreen() {
             <Ionicons name="refresh-outline" size={18} color={palette.text} />
           )}
         </TouchableOpacity>
+        {canCompose && (
+          <TouchableOpacity
+            style={sc.backBtn}
+            onPress={() => router.push('/(app)/(admin)/compose-announcement' as any)}>
+            <Ionicons name="add" size={22} color={palette.text} />
+          </TouchableOpacity>
+        )}
       </View>
 
       {isLoading ? (
@@ -281,9 +301,6 @@ export default function AnnouncementsListScreen() {
           {/* List */}
           {filtered.length === 0 ? (
             <View style={sc.empty}>
-              <View style={[sc.emptyIcon, { backgroundColor: isDark ? '#1F2937' : '#F1F5F9' }]}>
-                <Ionicons name="megaphone-outline" size={28} color={palette.textMuted} />
-              </View>
               <Text style={[sc.emptyTitle, { color: palette.text }]}>
                 {activeFilter === 'All' ? 'No announcements' : `No ${activeFilter.toLowerCase()} announcements`}
               </Text>
@@ -321,7 +338,6 @@ const sc = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: 16,
     paddingVertical: 10,
-    borderBottomWidth: StyleSheet.hairlineWidth,
   },
   headerTitle: {
     fontSize: 24,
@@ -351,11 +367,11 @@ const sc = StyleSheet.create({
     letterSpacing: -0.3,
     fontFamily: 'Cabinet-Bold',
   },
-  heroSub: { fontSize: 12, marginTop: 3, fontFamily: 'NunitoSans_400Regular' },
+  heroSub: { fontSize: 12, marginTop: 3, fontFamily: 'Nunito' },
   heroStats: { flexDirection: 'row', alignItems: 'center', gap: 16 },
   heroStat: { alignItems: 'center' },
   heroStatNum: { fontSize: 24, fontWeight: '800', fontFamily: 'Cabinet-Bold' },
-  heroStatLabel: { fontSize: 11, marginTop: 1, fontFamily: 'NunitoSans_400Regular' },
+  heroStatLabel: { fontSize: 11, marginTop: 1, fontFamily: 'Nunito' },
   heroStatDivider: { width: 1, height: 28 },
   chip: {
     flexDirection: 'row',
@@ -365,7 +381,7 @@ const sc = StyleSheet.create({
     paddingVertical: 8,
     borderRadius: 999,
   },
-  chipTxt: { fontSize: 13, fontWeight: '700', fontFamily: 'NunitoSans_700Bold' },
+  chipTxt: { fontSize: 13, fontWeight: '700', fontFamily: 'NunitoBold' },
   empty: { alignItems: 'center', paddingTop: 72, gap: 10 },
   emptyIcon: {
     width: 60,
@@ -375,13 +391,13 @@ const sc = StyleSheet.create({
     justifyContent: 'center',
     marginBottom: 4,
   },
-  emptyTitle: { fontSize: 16, fontWeight: '700', fontFamily: 'NunitoSans_700Bold' },
+  emptyTitle: { fontSize: 16, fontWeight: '700', fontFamily: 'NunitoBold' },
   emptySub: {
     fontSize: 13,
     textAlign: 'center',
     maxWidth: 260,
     lineHeight: 19,
-    fontFamily: 'NunitoSans_400Regular',
+    fontFamily: 'Nunito',
   },
 });
 
@@ -412,7 +428,7 @@ const ac = StyleSheet.create({
     fontSize: 14,
     fontWeight: '700',
     lineHeight: 20,
-    fontFamily: 'NunitoSans_700Bold',
+    fontFamily: 'NunitoBold',
   },
   metaRow: {
     flexDirection: 'row',
@@ -421,7 +437,7 @@ const ac = StyleSheet.create({
     marginTop: 2,
     flexWrap: 'wrap',
   },
-  metaTxt: { fontSize: 11, fontFamily: 'NunitoSans_400Regular' },
+  metaTxt: { fontSize: 11, fontFamily: 'Nunito' },
   dot: { width: 3, height: 3, borderRadius: 1.5, backgroundColor: '#CBD5E1' },
   unreadDot: {
     width: 8,
@@ -434,7 +450,7 @@ const ac = StyleSheet.create({
   preview: {
     fontSize: 13,
     lineHeight: 19,
-    fontFamily: 'NunitoSans_400Regular',
+    fontFamily: 'Nunito',
   },
   footer: {
     flexDirection: 'row',
@@ -450,7 +466,7 @@ const ac = StyleSheet.create({
   audienceTxt: {
     fontSize: 11,
     fontWeight: '700',
-    fontFamily: 'NunitoSans_700Bold',
+    fontFamily: 'NunitoBold',
   },
   pinnedPill: {
     flexDirection: 'row',
@@ -464,7 +480,7 @@ const ac = StyleSheet.create({
     fontSize: 11,
     fontWeight: '700',
     color: '#F59E0B',
-    fontFamily: 'NunitoSans_700Bold',
+    fontFamily: 'NunitoBold',
   },
   ctaBtn: {
     flexDirection: 'row',
@@ -478,6 +494,6 @@ const ac = StyleSheet.create({
   ctaTxt: {
     fontSize: 11,
     fontWeight: '700',
-    fontFamily: 'NunitoSans_700Bold',
+    fontFamily: 'NunitoBold',
   },
 });

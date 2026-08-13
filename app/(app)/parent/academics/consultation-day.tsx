@@ -208,17 +208,27 @@ export default function ConsultationDayScreen() {
   });
 
   const displayed: Slot[] = useMemo(() => {
-    const items = (slotsData?.items ?? []).map((slot) => ({
-      id: String(slot.id ?? `${slot.teacherId ?? 'slot'}-${slot.date ?? ''}-${slot.startTime ?? ''}`),
-      date: String(slot.date ?? ''),
-      startTime: String(slot.startTime ?? ''),
-      endTime: String(slot.endTime ?? ''),
-      teacherName: String(slot.teacherName ?? 'Teacher'),
-      subject: String(slot.subject ?? 'Consultation'),
-      location: String(slot.location ?? ''),
-      // Persisted bookings are confirmed; config-generated slots are scheduled
-      status: String(slot.source ?? '') === 'BOOKING' ? 'Confirmed' : 'Scheduled',
-    }));
+    // Consultation days whose date has already passed are dropped entirely —
+    // parents only see today and upcoming appointments.
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+
+    const items = (slotsData?.items ?? [])
+      .filter((slot) => {
+        const d = new Date(String(slot.date ?? ''));
+        return !Number.isNaN(d.getTime()) && d >= startOfToday;
+      })
+      .map((slot) => ({
+        id: String(slot.id ?? `${slot.teacherId ?? 'slot'}-${slot.date ?? ''}-${slot.startTime ?? ''}`),
+        date: String(slot.date ?? ''),
+        startTime: String(slot.startTime ?? ''),
+        endTime: String(slot.endTime ?? ''),
+        teacherName: String(slot.teacherName ?? 'Teacher'),
+        subject: String(slot.subject ?? 'Consultation'),
+        location: String(slot.location ?? ''),
+        // Persisted bookings are confirmed; config-generated slots are scheduled
+        status: String(slot.source ?? '') === 'BOOKING' ? 'Confirmed' : 'Scheduled',
+      }));
 
     // The API orders slots per-teacher (to build each teacher's own queue),
     // so a single student's appointments arrive in teacher order, not time
@@ -348,7 +358,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: 16,
     paddingBottom: 12,
-    borderBottomWidth: StyleSheet.hairlineWidth,
   },
   backBtn: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
   headerTitle: { fontFamily: 'Cabinet-Bold', fontSize: 22, letterSpacing: -0.3 },

@@ -1,6 +1,6 @@
 import { Stack, useRouter } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
-import { Fragment, useEffect, useMemo, useRef } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
 import { SocketProvider } from '@/context/SocketContext';
 import { ThemeProvider } from '@/context/ThemeContext';
@@ -9,10 +9,11 @@ import { useNotificationBadge } from '@/hooks/useNotificationBadge';
 import { ACADEMICS_STAFF_ROLES } from '@/lib/staffRoles';
 import { isRoleAllowedInApp } from '@/lib/roleAccess';
 import SplashOverlay from '@/components/SplashOverlay';
+import { installNavigationGuard } from '@/lib/navGuard';
 import '../global.css';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
-import { AppState, AppStateStatus, Platform } from 'react-native';
+import { AppState, AppStateStatus, Platform, View, StyleSheet } from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
 import {
   QueryClient,
@@ -33,13 +34,16 @@ import { Montserrat_900Black } from '@expo-google-fonts/montserrat';
 
 SplashScreen.preventAutoHideAsync();
 
+// Swallow rapid duplicate navigations app-wide (double-tap = one screen, not two).
+installNavigationGuard();
+
 // Tell React Query about connectivity (via NetInfo) so it pauses queries when
-// offline and auto-resumes/refetches on reconnect. Without this, RN queries
-// assume "always online" and fire (and fail) with no connection.
+// offline and auto-resumes/refetches on reconnect. This requires the NetInfo
+// native module to be included in the installed app build.
 onlineManager.setEventListener((setOnline) =>
   NetInfo.addEventListener((state) => {
     setOnline(!!(state.isConnected ?? true));
-  }),
+  })
 );
 
 function createQueryClient(accountId?: string | null) {
@@ -80,10 +84,21 @@ function AccountQueryProvider({ children }: { children: React.ReactNode }) {
     </QueryClientProvider>
   );
 }
+// Minimum time the branded splash overlay stays on screen, even when fonts and
+// session resolve faster. Bump this to make the splash linger longer.
+const MIN_SPLASH_MS = 2200;
+
 function RootLayout() {
   const { session, isLoading, signOut } = useAuth();
   usePushNotifications();
   useNotificationBadge();
+
+  // Holds the splash for at least MIN_SPLASH_MS so it doesn't just flash by.
+  const [minTimeElapsed, setMinTimeElapsed] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setMinTimeElapsed(true), MIN_SPLASH_MS);
+    return () => clearTimeout(t);
+  }, []);
   const [fontsLoaded] = useFonts({
     Cabinet: require('../assets/fonts/CabinetGrotesk-Variable.ttf'),
     'Cabinet-Medium': require('../assets/fonts/CabinetGrotesk-Medium.ttf'),
@@ -124,6 +139,10 @@ function RootLayout() {
   }, []);
 
   useEffect(() => {
+    // Note: intentionally NOT gated on minTimeElapsed — the redirect resolves
+    // beneath the splash overlay so the correct screen is already in place when
+    // the splash lifts. The navigator is always mounted (see render below), so
+    // there's no "no navigator" race.
     if (isLoading || !fontsLoaded) return;
 
     if (!session) {
@@ -153,9 +172,11 @@ function RootLayout() {
     }
   }, [session, isLoading, fontsLoaded]);
 
-  if (isLoading || !fontsLoaded) {
-    return <SplashOverlay />;
-  }
+  // Keep the navigator mounted at all times and lay the splash OVER it while
+  // loading (or until the minimum duration passes). Early-returning a bare
+  // <SplashOverlay/> instead would unmount the navigator and make the redirect
+  // above fire with no navigator to handle it ("Do you have a route named…").
+  const showSplash = isLoading || !fontsLoaded || !minTimeElapsed;
 
   return (
     <SafeAreaProvider>
@@ -193,6 +214,12 @@ function RootLayout() {
           }}
         />
       </Stack>
+
+      {showSplash && (
+        <View style={StyleSheet.absoluteFill}>
+          <SplashOverlay />
+        </View>
+      )}
     </SafeAreaProvider>
   );
 }

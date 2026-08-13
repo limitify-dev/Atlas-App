@@ -21,6 +21,7 @@ import {
 } from '@/api/services/notifications.service';
 import { announcementsService } from '@/api/services/announcements.service';
 import { useTheme } from '@/context/ThemeContext';
+import { htmlToPlainText } from '@/components/ui/RichAnnouncementText';
 
 // ── Helpers ──
 const DAY = 86_400_000;
@@ -210,18 +211,20 @@ export default function ParentNotifications() {
     item.title || (item.data?.title as string) || (item.data?.subject as string) || 'Notification';
 
   const getMessage = (item: NotificationItem) =>
-    item.message ||
-    (item.data?.message as string) ||
-    (item.data?.body as string) ||
-    (item.data?.content as string) ||
-    '';
+    htmlToPlainText(
+      item.message ||
+        (item.data?.message as string) ||
+        (item.data?.body as string) ||
+        (item.data?.content as string) ||
+        '',
+    );
 
   return (
     <View style={[styles.root, { backgroundColor: palette.background }]}>
       <StatusBar translucent backgroundColor="transparent" barStyle={isDark ? 'light-content' : 'dark-content'} />
 
       {/* ── Header ── */}
-      <View style={[styles.header, { paddingTop: insets.top + 10, borderBottomColor: palette.border }]}>
+      <View style={[styles.header, { paddingTop: insets.top + 10}]}>
         <TouchableOpacity onPress={() => router.back()} hitSlop={10} style={styles.backBtn}>
           <Ionicons name="chevron-back" size={26} color={palette.text} />
         </TouchableOpacity>
@@ -329,7 +332,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: 16,
     paddingBottom: 14,
-    borderBottomWidth: StyleSheet.hairlineWidth,
   },
   backBtn: { marginRight: 8 },
   headerTitle: { flex: 1 },

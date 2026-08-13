@@ -35,6 +35,15 @@ type Palette = {
   background: string;
 };
 
+// A colored accent bar per education level gives a long roster visual rhythm at a glance.
+const LEVEL_ACCENTS: Record<string, string> = {
+  NURSERY: '#EC4899',
+  PRIMARY: '#10B981',
+  ORDINARY: '#005EC4',
+  ADVANCED: '#8B5CF6',
+};
+const levelAccent = (level?: string) => LEVEL_ACCENTS[level || ''] || '#94A3B8';
+
 const FilterPill = memo(
   ({
     type,
@@ -50,9 +59,9 @@ const FilterPill = memo(
     <Pressable
       onPress={onPress}
       style={({ pressed }) => [active && styles.activeElevation, { opacity: pressed ? 0.8 : 1 }]}
-      className="h-10 flex-1 flex-row items-center justify-center rounded-md">
+      className="h-10 flex-1 flex-row items-center justify-center rounded-full">
       <View
-        className="absolute inset-0 rounded-md"
+        className="absolute inset-0 rounded-full"
         style={{ backgroundColor: active ? palette.card : 'transparent' }}
       />
       <Text
@@ -79,9 +88,9 @@ const ViewModeBtn = memo(
     <Pressable
       onPress={onPress}
       style={({ pressed }) => [active && styles.activeElevation, { opacity: pressed ? 0.8 : 1 }]}
-      className="items-center justify-center rounded-xl px-3 py-2">
+      className="items-center justify-center rounded-full px-3 py-2">
       <View
-        className="absolute inset-0 rounded-xl"
+        className="absolute inset-0 rounded-full"
         style={{ backgroundColor: active ? palette.card : 'transparent' }}
       />
       <Ionicons name={icon as any} size={18} color={active ? palette.primary : palette.textMuted} />
@@ -95,11 +104,15 @@ const StudentItem = memo(
     viewMode,
     onPress,
     palette,
+    isFirst,
+    isLast,
   }: {
     student: Student;
     viewMode: ViewMode;
     onPress: (s: Student) => void;
     palette: Palette;
+    isFirst?: boolean;
+    isLast?: boolean;
   }) => {
     const isGrid = viewMode === 'grid';
     const avatarUri = student.photoUrl || null;
@@ -137,7 +150,7 @@ const StudentItem = memo(
             <View className="mt-1 flex-row items-center">
               <View className="rounded px-1.5 py-0.5" style={{ backgroundColor: palette.chip }}>
                 <Text className="font-n-black text-[9px]" style={{ color: palette.primary }}>
-                  {student.section.name}
+                  {student.grade.code} {student.section.name}
                 </Text>
               </View>
               <Text
@@ -154,34 +167,36 @@ const StudentItem = memo(
     return (
       <Pressable
         onPress={() => onPress(student)}
-        className="mb-2 flex-row items-center rounded-lg p-3"
-        style={{ borderColor: palette.border, backgroundColor: palette.card }}>
+        style={[
+          styles.rowItem,
+          { backgroundColor: palette.card, borderColor: palette.border },
+          isFirst && styles.rowItemFirst,
+          isLast
+            ? styles.rowItemLast
+            : { borderBottomWidth: StyleSheet.hairlineWidth },
+        ]}>
+        <View
+          style={[
+            styles.rowAccent,
+            { backgroundColor: levelAccent(student.grade.educationLevel) },
+          ]}
+        />
         {avatarUri ? (
-          <Image
-            source={{ uri: avatarUri }}
-            className="h-12 w-12 rounded-full"
-            style={{ backgroundColor: palette.cardSoft }}
-          />
+          <Image source={{ uri: avatarUri }} style={[styles.rowAvatar, { backgroundColor: palette.cardSoft }]} />
         ) : (
-          <View
-            className="h-12 w-12 items-center justify-center rounded-full"
-            style={{ backgroundColor: palette.cardSoft }}>
-            <Ionicons name="person" size={24} color={palette.textMuted} />
+          <View style={[styles.rowAvatar, { backgroundColor: palette.cardSoft, alignItems: 'center', justifyContent: 'center' }]}>
+            <Ionicons name="person" size={18} color={palette.textMuted} />
           </View>
         )}
-        <View className="ml-4 flex-1">
-          <Text className="font-n-bold text-base" style={{ color: palette.text }}>
+        <View style={styles.rowInfo}>
+          <Text style={[styles.rowName, { color: palette.text }]} numberOfLines={1}>
             {student.fullName}
           </Text>
-          <Text
-            className="font-n-bold text-[10px] uppercase tracking-widest"
-            style={{ color: palette.textMuted }}>
-            {student.section.name} • {student.grade.educationLevel}
+          <Text style={[styles.rowMeta, { color: palette.textMuted }]} numberOfLines={1}>
+            {student.grade.code} {student.section.name} • {student.grade.educationLevel}
           </Text>
         </View>
-        <View className="rounded-full p-1.5" style={{ backgroundColor: palette.cardSoft }}>
-          <Ionicons name="chevron-forward" size={14} color={palette.primary} />
-        </View>
+        <Ionicons name="chevron-forward" size={14} color={palette.textMuted} />
       </Pressable>
     );
   }
@@ -215,7 +230,7 @@ export default function Students() {
 
   const onStudentPress = useCallback((student: Student) => {
     router.push({
-      pathname: '/(dm-modal)/student-detail',
+      pathname: '/(staff-modal)/student-detail',
       params: { student: JSON.stringify(student) },
     });
   }, []);
@@ -295,12 +310,14 @@ export default function Students() {
       <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
 
       <View className="px-6">
-        <View className="flex-row items-center justify-between py-4">
-          <Text className="font-header text-2xl" style={{ color: palette.text }}>
-            Students
-          </Text>
+        <View className="flex-row items-end justify-between">
+          <View>
+            <Text style={{ fontFamily: 'Cabinet-Bold', fontSize: 24, letterSpacing: -0.5, color: palette.text }}>
+              Students
+            </Text>
+          </View>
           <View
-            className="flex-row rounded-[20px] p-1"
+            className="flex-row rounded-full p-1"
             style={{ backgroundColor: palette.cardSoft }}>
             <ViewModeBtn
               icon="list"
@@ -318,7 +335,7 @@ export default function Students() {
         </View>
 
         <View
-          className="rounded-lg border p-2"
+          className="rounded-2xl border p-2 my-2"
           style={{ borderColor: palette.border, backgroundColor: palette.card }}>
           <View className="flex-row items-center px-4 py-3">
             <Ionicons name="search" size={18} color={palette.textMuted} />
@@ -332,7 +349,7 @@ export default function Students() {
             />
           </View>
           <View
-            className="mt-1 h-12 flex-row items-center rounded-md p-1"
+            className="mt-1 h-12 flex-row items-center rounded-full p-1"
             style={{ backgroundColor: palette.cardSoft }}>
             <FilterPill
               type="all"
@@ -379,7 +396,7 @@ export default function Students() {
           }
           ListEmptyComponent={
             <View className="items-center justify-center py-20">
-              <Ionicons name="search-outline" size={64} color="#d1d5db" />
+              <Ionicons name="search-outline" size={64} color={palette.border} />
               <Text className="mt-4 text-base" style={{ color: palette.textMuted }}>
                 No students found
               </Text>
@@ -445,7 +462,7 @@ export default function Students() {
           }
           ListEmptyComponent={
             <View className="items-center justify-center py-20">
-              <Ionicons name="search-outline" size={64} color="#d1d5db" />
+              <Ionicons name="search-outline" size={64} color={palette.border} />
               <Text className="mt-4 text-base" style={{ color: palette.textMuted }}>
                 No students found
               </Text>
@@ -463,13 +480,15 @@ export default function Students() {
               </View>
             </View>
           )}
-          renderItem={({ item: student }) => (
+          renderItem={({ item: student, index, section }) => (
             <View className="px-6">
               <StudentItem
                 student={student}
                 viewMode={viewMode}
                 palette={palette as Palette}
                 onPress={onStudentPress}
+                isFirst={index === 0}
+                isLast={index === section.data.length - 1}
               />
             </View>
           )}
@@ -489,5 +508,31 @@ const styles = StyleSheet.create({
   },
   gridCard: {
     width: '48.5%',
+  },
+
+  // Clean row table — contiguous rows within a section share one border
+  // and are hairline-divided, joining into a single card instead of each
+  // student getting its own separate box.
+  rowItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    gap: 10,
+    borderLeftWidth: 1,
+    borderRightWidth: 1,
+  },
+  rowItemFirst: { borderTopWidth: 1, borderTopLeftRadius: 18, borderTopRightRadius: 18 },
+  rowItemLast: { borderBottomWidth: 1, borderBottomLeftRadius: 18, borderBottomRightRadius: 18 },
+  rowAccent: { width: 3, alignSelf: 'stretch', borderRadius: 2 },
+  rowAvatar: { width: 38, height: 38, borderRadius: 11, overflow: 'hidden', flexShrink: 0 },
+  rowInfo: { flex: 1 },
+  rowName: { fontSize: 14, fontWeight: '700', fontFamily: 'NunitoBold' },
+  rowMeta: {
+    fontSize: 10,
+    fontFamily: 'NunitoBold',
+    marginTop: 1,
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
   },
 });
