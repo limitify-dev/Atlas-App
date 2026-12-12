@@ -1,9 +1,10 @@
 import React, { useRef, useState } from 'react';
-import { View, Text, TouchableOpacity, Animated, StyleSheet } from 'react-native';
+import { View, TouchableOpacity, Animated, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { pollsService, PollApi } from '@/api/services/polls.service';
 import { useTheme } from '@/context/ThemeContext';
+import { ConnectCard, Txt, radius, spacing } from '@/components/connect';
 
 function pct(votes: number, total: number) {
   if (!total) return 0;
@@ -69,13 +70,15 @@ function PollCard({ poll, onVoted }: { poll: PollApi; onVoted: (pollId: string) 
 
   return (
     <Animated.View style={{ opacity: cardOpacity }}>
-      <View style={[styles.card, { backgroundColor: palette.card, borderColor: palette.border }]}>
+      <ConnectCard>
         <View style={styles.cardHeader}>
           <Ionicons name="bar-chart-outline" size={16} color={palette.primary} />
-          <Text style={[styles.question, { color: palette.text }]}>{voted.question}</Text>
+          <Txt preset="headline" style={styles.question}>
+            {voted.question}
+          </Txt>
         </View>
 
-        <View style={{ gap: 8, marginTop: 12 }}>
+        <View style={{ gap: spacing.sm, marginTop: spacing.md - 4 }}>
           {voted.options.map((opt) => {
             const isMine = (voted.myOptionIds ?? selected).includes(opt.id);
             const percent = pct(opt.votes, voted.totalVotes);
@@ -116,16 +119,16 @@ function PollCard({ poll, onVoted }: { poll: PollApi; onVoted: (pollId: string) 
                       color={isMine ? palette.primary : palette.textMuted}
                     />
                   )}
-                  <Text
-                    style={[
-                      styles.optionLabel,
-                      { color: palette.text, fontWeight: isMine ? '800' : '600' },
-                    ]}
+                  <Txt
+                    preset="subhead"
+                    style={[styles.optionLabel, { fontFamily: isMine ? 'NunitoExtraBold' : 'NunitoSemiBold' }]}
                     numberOfLines={1}>
                     {opt.label}
-                  </Text>
+                  </Txt>
                   {showResults && (
-                    <Text style={[styles.optionPct, { color: palette.textMuted }]}>{percent}%</Text>
+                    <Txt preset="caption" color="textMuted" style={styles.optionPct}>
+                      {percent}%
+                    </Txt>
                   )}
                 </View>
               </TouchableOpacity>
@@ -142,16 +145,16 @@ function PollCard({ poll, onVoted }: { poll: PollApi; onVoted: (pollId: string) 
               styles.submitBtn,
               { backgroundColor: palette.primary, opacity: selected.length === 0 ? 0.5 : 1 },
             ]}>
-            <Text style={styles.submitText}>
+            <Txt preset="headline" color="#fff">
               {voteMutation.isPending ? 'Submitting…' : 'Submit vote'}
-            </Text>
+            </Txt>
           </TouchableOpacity>
         )}
 
-        <Text style={[styles.footer, { color: palette.textMuted }]}>
+        <Txt preset="caption" color="textMuted" style={styles.footer}>
           {voted.totalVotes} {voted.totalVotes === 1 ? 'response' : 'responses'}
           {showResults ? ' · You voted' : ''}
-        </Text>
+        </Txt>
 
         {/* Vote confirmation — animated thumbs up, then the card dismisses itself */}
         {showThumbsUp && (
@@ -163,16 +166,15 @@ function PollCard({ poll, onVoted }: { poll: PollApi; onVoted: (pollId: string) 
               ]}>
               <Ionicons name="thumbs-up" size={30} color="#fff" />
             </Animated.View>
-            <Text style={[styles.thumbsText, { color: palette.text }]}>Thanks for voting!</Text>
+            <Txt preset="headline">Thanks for voting!</Txt>
           </View>
         )}
-      </View>
+      </ConnectCard>
     </Animated.View>
   );
 }
 
 export function PollsSection() {
-  const { palette } = useTheme();
   const { data, isLoading } = useQuery({
     queryKey: ['parent', 'polls'],
     queryFn: async () => (await pollsService.getMyPolls()).data ?? [],
@@ -188,11 +190,13 @@ export function PollsSection() {
   if (isLoading || polls.length === 0) return null; // Hide entirely when there are no polls.
 
   return (
-    <View style={{ marginTop: 24 }}>
-      <View style={[styles.sectionHeader, { paddingHorizontal: 20 }]}>
-        <Text style={[styles.sectionLabel, { color: palette.textMuted }]}>Polls</Text>
+    <View style={{ marginTop: spacing.lg }}>
+      <View style={[styles.sectionHeader, { paddingHorizontal: spacing.lg }]}>
+        <Txt preset="label" color="textMuted">
+          Polls
+        </Txt>
       </View>
-      <View style={{ paddingHorizontal: 20, gap: 12 }}>
+      <View style={{ paddingHorizontal: spacing.lg, gap: spacing.md - 4 }}>
         {polls.map((poll) => (
           <PollCard
             key={poll.id}
@@ -206,25 +210,16 @@ export function PollsSection() {
 }
 
 const styles = StyleSheet.create({
-  sectionHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 },
-  sectionLabel: {
-    fontSize: 11,
-    fontWeight: '700',
-    fontFamily: 'MontserratBlack',
-    letterSpacing: 0.7,
-    textTransform: 'uppercase',
-  },
-  card: { position: 'relative', borderRadius: 16, borderWidth: 1, padding: 16, overflow: 'hidden' },
-  cardHeader: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  question: { flex: 1, fontSize: 14, fontWeight: '800', fontFamily: 'NunitoExtraBold' },
-  option: { position: 'relative', borderRadius: 12, borderWidth: 1, overflow: 'hidden' },
+  sectionHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: spacing.sm + 2 },
+  cardHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  question: { flex: 1 },
+  option: { position: 'relative', borderRadius: radius.md, borderWidth: 1, overflow: 'hidden' },
   optionFill: { position: 'absolute', left: 0, top: 0, bottom: 0 },
-  optionRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 11 },
-  optionLabel: { flex: 1, fontSize: 13, fontFamily: 'NunitoSemiBold' },
-  optionPct: { fontSize: 12, fontWeight: '800', fontFamily: 'NunitoExtraBold' },
-  submitBtn: { marginTop: 12, borderRadius: 12, paddingVertical: 11, alignItems: 'center' },
-  submitText: { color: '#fff', fontSize: 13, fontWeight: '800', fontFamily: 'NunitoExtraBold' },
-  footer: { marginTop: 10, fontSize: 11, fontFamily: 'Nunito' },
+  optionRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.md - 4, paddingVertical: 11 },
+  optionLabel: { flex: 1 },
+  optionPct: { fontFamily: 'NunitoExtraBold' },
+  submitBtn: { marginTop: spacing.md - 4, borderRadius: radius.md, paddingVertical: 11, alignItems: 'center' },
+  footer: { marginTop: spacing.sm + 2 },
   thumbsOverlay: {
     position: 'absolute',
     top: 0,
@@ -242,5 +237,4 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  thumbsText: { fontSize: 13, fontWeight: '800', fontFamily: 'NunitoExtraBold' },
 });

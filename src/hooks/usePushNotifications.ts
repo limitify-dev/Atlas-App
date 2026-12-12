@@ -208,6 +208,15 @@ export function usePushNotifications() {
     notificationListener.current = Notifications.addNotificationReceivedListener((notification) => {
       console.log('Notification received:', notification.request.content.title);
       void queryClient.invalidateQueries({ queryKey: ['notifications', 'unread-count'] });
+
+      const data = notification.request.content.data;
+      if (data?.type === 'attendance') {
+        // A gate check-in (or a staff attendance alert) — refresh every
+        // screen that shows this child's attendance immediately, instead
+        // of waiting for the next poll or a manual pull-to-refresh.
+        void queryClient.invalidateQueries({ queryKey: ['parent', 'home'] });
+        void queryClient.invalidateQueries({ queryKey: ['parent', 'academics'] });
+      }
     });
 
     // Listen for user tapping on a notification
@@ -258,6 +267,16 @@ export function usePushNotifications() {
         router.push({
           pathname: '/(app)/parent/academics/student',
           params: { studentId: String(data.studentId), tab: 'discipline' },
+        } as any);
+        return;
+      }
+
+      if (data?.type === 'attendance' && data?.studentId) {
+        void queryClient.invalidateQueries({ queryKey: ['parent', 'home'] });
+        void queryClient.invalidateQueries({ queryKey: ['parent', 'academics'] });
+        router.push({
+          pathname: '/(app)/parent/academics/student',
+          params: { studentId: String(data.studentId), tab: 'attendance' },
         } as any);
       }
     });

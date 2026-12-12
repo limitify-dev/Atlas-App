@@ -573,10 +573,6 @@ export function AtlasConnectScreen() {
                   <TouchableOpacity
                     style={[
                       styles.dmRow,
-                      !isLast && {
-                        borderBottomWidth: StyleSheet.hairlineWidth,
-                        borderBottomColor: palette.border,
-                      },
                     ]}
                     onPress={() => openConversation(item)}
                     activeOpacity={0.6}>

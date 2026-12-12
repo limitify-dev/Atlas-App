@@ -81,8 +81,13 @@ export const useMarkBulkAttendance = () => {
     const queryClient = useQueryClient();
 
     return useMutation({
-        mutationFn: (records: Array<{ studentId: string; status: AttendanceStatus; remarks?: string }>) =>
-            AttendanceService.markBulkAttendance(records),
+        mutationFn: ({
+            records,
+            date,
+        }: {
+            records: Array<{ studentId: string; status: AttendanceStatus; remarks?: string }>;
+            date?: string;
+        }) => AttendanceService.markBulkAttendance(records, date),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['attendance'] });
         },

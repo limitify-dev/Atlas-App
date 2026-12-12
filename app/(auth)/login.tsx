@@ -17,7 +17,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { CachedImage } from '@/components/ui/CachedImage';
 import { useAuth } from '@/context/AuthContext';
-import { useTheme } from '@/context/ThemeContext';
+import { useSystemTheme } from '@/context/ThemeContext';
 import { useEffect, useRef, useState, useMemo } from 'react';
 import { API_CONFIG } from '@/api/config';
 
@@ -45,7 +45,7 @@ export default function Login() {
     forgetRememberedAccount,
     clearRememberedAccounts,
   } = useAuth();
-  const { palette, isDark } = useTheme();
+  const { palette, isDark } = useSystemTheme();
   const [step, setStep] = useState<'email' | 'loading' | 'auth-method' | 'password'>('email');
   const [viewMode, setViewMode] = useState<'chooser' | 'form'>('form');
   const [email, setEmail] = useState('');
@@ -275,7 +275,7 @@ export default function Login() {
                             style={{ borderColor: palette.border, backgroundColor: palette.card }}>
                             <View
                               className="mr-3 h-14 w-14 items-center justify-center overflow-hidden rounded-full"
-                              style={{ backgroundColor: isDark ? '#1F2937' : palette.border }}>
+                              style={{ backgroundColor: palette.cardSoft }}>
                               {account.avatar ? (
                                 <CachedImage
                                   source={{ uri: account.avatar }}
@@ -487,6 +487,43 @@ export default function Login() {
                 </TouchableOpacity>
               )}
 
+              {__DEV__ && step === 'email' && (
+                <View style={{ position: 'absolute', bottom: 110, left: 24, right: 24 }}>
+                  <Text style={{ color: palette.textMuted, textAlign: 'center', marginBottom: 10, fontSize: 12 }}>
+                    DEMO ACCOUNTS · DEV BUILD ONLY
+                  </Text>
+                  <View style={{ flexDirection: 'row', gap: 8, justifyContent: 'center' }}>
+                    {(['parent', 'admin', 'teacher', 'staff'] as const).map((role) => (
+                      <TouchableOpacity
+                        key={role}
+                        disabled={loading}
+                        onPress={async () => {
+                          setLoading(true);
+                          try {
+                            await signIn(`demo.${role}`, 'Demo@1234', { saveLoginDetails: false });
+                          } catch (e: any) {
+                            Alert.alert('Demo sign-in failed', e?.message ?? 'Is the API reachable?');
+                          } finally {
+                            setLoading(false);
+                          }
+                        }}
+                        style={{
+                          paddingVertical: 10,
+                          paddingHorizontal: 14,
+                          borderRadius: 999,
+                          borderWidth: 1,
+                          borderColor: palette.border,
+                          backgroundColor: palette.card,
+                        }}>
+                        <Text style={{ color: palette.text, fontWeight: '600', textTransform: 'capitalize' }}>
+                          {role}
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                </View>
+              )}
+
               {step === 'email' && (
                 <View className="absolute bottom-12 items-center">
                   <View className="flex-row items-center gap-1">
@@ -509,9 +546,7 @@ export default function Login() {
         transparent
         animationType="fade"
         onRequestClose={() => setShowManageAccountsModal(false)}>
-        <View
-          className="flex-1 justify-end"
-          style={{ backgroundColor: isDark ? 'rgba(0,0,0,0.55)' : 'rgba(0,0,0,0.35)' }}>
+        <View className="flex-1 justify-end" style={{ backgroundColor: palette.scrim }}>
           <Pressable
             onPress={() => setShowManageAccountsModal(false)}
             style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 }}
@@ -543,7 +578,7 @@ export default function Login() {
                   style={{ borderColor: palette.border, backgroundColor: palette.card }}>
                   <View
                     className="mr-3 h-12 w-12 items-center justify-center overflow-hidden rounded-full"
-                    style={{ backgroundColor: isDark ? '#1F2937' : palette.border }}>
+                    style={{ backgroundColor: palette.cardSoft }}>
                     {account.avatar ? (
                       <CachedImage
                         source={{ uri: account.avatar }}
@@ -565,8 +600,8 @@ export default function Login() {
                   <TouchableOpacity
                     onPress={() => handleDeleteRememberedAccount(account.id)}
                     className="rounded-full p-2"
-                    style={{ backgroundColor: isDark ? '#111827' : '#F3F4F6' }}>
-                    <Ionicons name="trash-outline" size={17} color="#DC2626" />
+                    style={{ backgroundColor: palette.dangerSoft }}>
+                    <Ionicons name="trash-outline" size={17} color={palette.danger} />
                   </TouchableOpacity>
                 </View>
               ))}
@@ -591,8 +626,9 @@ export default function Login() {
                     ]
                   );
                 }}
-                className="mt-5 items-center rounded-xl bg-red-500/20 py-4">
-                <Text className="text-md font-n-semibold" style={{ color: '#DC2626' }}>
+                className="mt-5 items-center rounded-xl py-4"
+                style={{ backgroundColor: palette.dangerSoft }}>
+                <Text className="text-md font-n-semibold" style={{ color: palette.danger }}>
                   Delete all accounts
                 </Text>
               </TouchableOpacity>

@@ -389,15 +389,39 @@ export default function Home() {
                     ]}
                     onPress={() => router.push('/(app)/(staff-academics)/events' as any)}
                     activeOpacity={0.75}>
-                    <View style={[styles.evDateBox, { backgroundColor: color + '18' }]}>
-                      <Text style={[styles.evMonth, { color }]}>
-                        {format(new Date(ev.eventDate), 'MMM').toUpperCase()}
-                      </Text>
-                      <Text style={[styles.evDay, { color }]}>
-                        {format(new Date(ev.eventDate), 'd')}
-                      </Text>
+                    <View
+                      style={[
+                        styles.evLeft,
+                        !ev.thumbnailUrl && { backgroundColor: color + '18' },
+                      ]}>
+                      {ev.thumbnailUrl ? (
+                        <>
+                          <Image
+                            source={{ uri: ev.thumbnailUrl }}
+                            style={StyleSheet.absoluteFill}
+                            resizeMode="cover"
+                          />
+                          <View style={styles.evLeftDateChip}>
+                            <Text style={styles.evLeftDay}>
+                              {format(new Date(ev.eventDate), 'd')}
+                            </Text>
+                            <Text style={styles.evLeftMonth}>
+                              {format(new Date(ev.eventDate), 'MMM').toUpperCase()}
+                            </Text>
+                          </View>
+                        </>
+                      ) : (
+                        <>
+                          <Text style={[styles.evLeftMonthPlain, { color }]}>
+                            {format(new Date(ev.eventDate), 'MMM').toUpperCase()}
+                          </Text>
+                          <Text style={[styles.evLeftDayPlain, { color }]}>
+                            {format(new Date(ev.eventDate), 'd')}
+                          </Text>
+                        </>
+                      )}
                     </View>
-                    <View style={{ flex: 1 }}>
+                    <View style={styles.evBody}>
                       <Text style={[styles.evTitle, { color: palette.text }]} numberOfLines={2}>
                         {ev.title}
                       </Text>
@@ -668,33 +692,45 @@ const styles = StyleSheet.create({
 
   // ── Events strip ──
   evCard: {
-    width: 200,
+    width: 300,
     flexDirection: 'row',
-    gap: 12,
-    padding: 12,
-    borderRadius: 14,
+    borderRadius: 18,
     borderWidth: 1,
+    overflow: 'hidden',
   },
-  evDateBox: {
-    width: 44,
-    height: 52,
-    borderRadius: 10,
+  evLeft: {
+    width: 118,
+    alignSelf: 'stretch',
+    minHeight: 132,
     alignItems: 'center',
     justifyContent: 'center',
+    backgroundColor: '#00000010',
   },
-  evMonth: { fontSize: 9, fontFamily: 'NunitoBold', letterSpacing: 0.5 },
-  evDay: { fontSize: 22, fontFamily: 'NunitoExtraBold', lineHeight: 26 },
-  evTitle: { fontSize: 13, fontFamily: 'NunitoBold', flex: 1 },
-  evLocRow: { flexDirection: 'row', alignItems: 'center', gap: 3, marginTop: 4 },
-  evLoc: { fontSize: 11, fontFamily: 'Nunito', flex: 1 },
+  evLeftDateChip: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    alignItems: 'center',
+    paddingVertical: 4,
+    backgroundColor: 'rgba(0,0,0,0.58)',
+  },
+  evLeftDay: { fontSize: 20, fontFamily: 'NunitoExtraBold', color: '#fff', lineHeight: 23 },
+  evLeftMonth: { fontSize: 9.5, fontFamily: 'NunitoBold', color: '#fff', letterSpacing: 0.6 },
+  evLeftMonthPlain: { fontSize: 11, fontFamily: 'NunitoBold', letterSpacing: 0.6 },
+  evLeftDayPlain: { fontSize: 32, fontFamily: 'NunitoExtraBold', lineHeight: 36 },
+  evBody: { flex: 1, padding: 14, justifyContent: 'center', gap: 2 },
+  evTitle: { fontSize: 15, fontFamily: 'NunitoBold', lineHeight: 20 },
+  evLocRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 5 },
+  evLoc: { fontSize: 12, fontFamily: 'Nunito', flex: 1 },
   evCatBadge: {
     alignSelf: 'flex-start',
-    paddingHorizontal: 8,
-    paddingVertical: 2,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
     borderRadius: 20,
-    marginTop: 6,
+    marginTop: 8,
   },
-  evCatText: { fontSize: 10, fontFamily: 'NunitoBold' },
+  evCatText: { fontSize: 11, fontFamily: 'NunitoBold' },
 
   // ── Moments strip ──
   momentThumb: { width: 110, height: 110, borderRadius: 14, overflow: 'hidden' },

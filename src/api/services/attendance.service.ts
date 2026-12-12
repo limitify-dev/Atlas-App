@@ -116,8 +116,11 @@ export class AttendanceService {
   }
 
   /**
-   * Get attendance records (supports filtering by studentId, date, section, etc.)
-   * Uses /attendance/records endpoint.
+   * Get campus attendance (gate check-in/out) records for the current
+   * parent's own children — supports filtering by studentId, sectionId,
+   * date, limit. Uses /parents/my-attendance, which reads SchoolEntry (the
+   * gate signal), NOT /attendance/records (in-class teacher marking) — a
+   * parent's "check-in time" means the gate tap, not a roll call.
    */
   static async getAttendanceRecords(params?: QueryAttendanceParams): Promise<AttendanceResponse> {
     const queryParams: Record<string, any> = {};
@@ -127,7 +130,7 @@ export class AttendanceService {
       });
     }
 
-    const response = await apiClient.get<Attendance[]>(API_ENDPOINTS.attendance.records, queryParams);
+    const response = await apiClient.get<Attendance[]>(API_ENDPOINTS.parents.myAttendance, queryParams);
 
     return {
       data: response.data,
@@ -180,11 +183,13 @@ export class AttendanceService {
    * Mark bulk attendance using /attendance/mark-bulk endpoint
    */
   static async markBulkAttendance(
-    records: { studentId: string; status: AttendanceStatus; remarks?: string }[]
-  ): Promise<{ success: boolean; count: number; data: Attendance[] }> {
-    const response = await apiClient.post<{ success: boolean; count: number; data: Attendance[] }>(
-      API_ENDPOINTS.attendance.markBulk,
-      { records }
+    records: { studentId: string; status: AttendanceStatus; remarks?: string }[],
+    date?: string,
+  ): Promise<{ success: number; failed: number }> {
+    // Staff marking a classroom for a day = campus school-entry, not in-class.
+    const response = await apiClient.post<{ success: number; failed: number }>(
+      API_ENDPOINTS.schoolEntry.markBulk,
+      { date: date ?? new Date().toISOString().slice(0, 10), records },
     );
     return response.data;
   }
@@ -199,13 +204,13 @@ export class AttendanceService {
       remarks: record.remarks,
     }));
 
-    const response = await this.markBulkAttendance(records);
+    const response = await this.markBulkAttendance(records, data.date);
 
     return {
-      data: response.data,
-      total: response.count,
+      data: [],
+      total: response.success,
       page: 1,
-      limit: response.count,
+      limit: response.success,
     };
   }
 
@@ -224,23 +229,22 @@ export class AttendanceService {
    * Update bulk attendance records (uses bulk mark endpoint which handles upsert)
    */
   static async updateBulkAttendance(
-    _date: string,
+    date: string,
     records: UpdateAttendanceRequest[]
   ): Promise<AttendanceResponse> {
-    // The mark-bulk endpoint handles both create and update (upsert)
     const bulkRecords = records.map((record) => ({
       studentId: record.studentId,
       status: record.status,
       remarks: record.remarks,
     }));
 
-    const response = await this.markBulkAttendance(bulkRecords);
+    const response = await this.markBulkAttendance(bulkRecords, date);
 
     return {
-      data: response.data,
-      total: response.count,
+      data: [],
+      total: response.success,
       page: 1,
-      limit: response.count,
+      limit: response.success,
     };
   }
 

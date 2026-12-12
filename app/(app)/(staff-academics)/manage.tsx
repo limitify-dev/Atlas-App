@@ -1244,7 +1244,6 @@ export default function Manage() {
       .map((record) => ({
         studentId: record.studentId,
         status: statusToApi(record.status),
-        isManual: true,
       }));
 
     if (records.length === 0) {
@@ -1253,8 +1252,10 @@ export default function Manage() {
     }
 
     try {
-      // Use bulk mark endpoint which handles both create and update (upsert)
-      await markBulkAttendance.mutateAsync(records);
+      await markBulkAttendance.mutateAsync({
+        records,
+        date: format(selectedDate, 'yyyy-MM-dd'),
+      });
 
       Alert.alert('Success', `Attendance saved for ${format(selectedDate, 'MMMM d, yyyy')}`);
       setHasChanges(false);

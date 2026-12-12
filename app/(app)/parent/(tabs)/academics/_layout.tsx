@@ -5,6 +5,9 @@ export default function AcademicsStackLayout() {
     <Stack screenOptions={{ headerShown: false }}>
       <Stack.Screen name="index" />
       <Stack.Screen name="student" />
+      <Stack.Screen name="subjects" />
+      <Stack.Screen name="attendance" />
+      <Stack.Screen name="discipline" />
       <Stack.Screen name="exam-schedule" />
       <Stack.Screen name="report-cards" />
       <Stack.Screen name="awards" />

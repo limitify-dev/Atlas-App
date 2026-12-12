@@ -1,56 +1,42 @@
 import React, { useMemo, useState } from 'react';
-import { View, Text, ScrollView, StatusBar, TouchableOpacity, TextInput, StyleSheet } from 'react-native';
+import { ScrollView, TextInput, TouchableOpacity, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
 import { useQuery } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
-import { format, isToday, isYesterday } from 'date-fns';
-import { parentService } from '@/api/services/parent.service';
+import { format } from 'date-fns';
+import { parentService, ParentFinancialInvoice } from '@/api/services/parent.service';
 import { useTheme } from '@/context/ThemeContext';
+import { GlassIconButton } from '@/components/fluent/GlassIconButton';
+import { shadow, space, T, tick, titleCase } from '@/components/fluent';
 
-type Tab = 'completed' | 'in-progress';
+type Inv = ParentFinancialInvoice;
+type Filter = 'all' | 'open' | 'paid';
 
-const CATEGORY_COLORS: Record<string, string> = {
-  tuition: '#005EC4',
-  library: '#8B5CF6',
-  transport: '#0D9488',
-  lunch: '#F97316',
-  uniform: '#64748B',
-  exam: '#F59E0B',
-  activity: '#EC4899',
-  other: '#94A3B8',
+const CAT_ICON: Record<string, React.ComponentProps<typeof Ionicons>['name']> = {
+  tuition: 'school', library: 'book', transport: 'bus', lunch: 'restaurant', uniform: 'shirt', exam: 'document-text', activity: 'football',
 };
-
-function getInvoiceTag(inv: any): { label: string; color: string } {
-  if (inv.book) return { label: 'Library', color: '#8B5CF6' };
-  const cat = String(inv.category ?? '').trim();
-  if (!cat) return { label: 'School Fees', color: '#F59E0B' };
-  return {
-    label: cat.charAt(0).toUpperCase() + cat.slice(1).toLowerCase(),
-    color: CATEGORY_COLORS[cat.toLowerCase()] ?? '#F59E0B',
-  };
-}
-
-function dateHeading(dateStr: string): string {
-  const d = new Date(dateStr);
-  if (isToday(d)) return 'Today';
-  if (isYesterday(d)) return 'Yesterday';
-  return format(d, 'EEE d MMM');
-}
-
-function formatCurrency(amount: number, currency: string = 'USD') {
-  if (currency === 'RWF') {
-    return `${amount.toLocaleString('en-RW', { minimumFractionDigits: 0, maximumFractionDigits: 0 })} RWF`;
-  }
-  if (currency === 'USD') return `$${amount.toFixed(2)}`;
-  return `${currency} ${amount.toFixed(2)}`;
-}
+const iconOf = (i: Inv) => (i.book ? 'book' : CAT_ICON[String(i.category ?? '').toLowerCase()] ?? 'receipt');
+const money = (n: number) => `RWF ${Math.round(n).toLocaleString('en-US')}`;
+const owed = (i: Inv) => (i.status === 'PAID' ? 0 : i.amountOutstanding ?? i.amount ?? 0);
+const first = (n?: string | null) => titleCase(String(n ?? '')).split(' ')[0];
+const dueOf = (i: Inv) => {
+  const raw = i.dueDate ?? i.transaction?.dueDate;
+  const d = raw ? new Date(raw) : null;
+  return d && !Number.isNaN(+d) ? d : null;
+};
+const dateOf = (i: Inv) => {
+  const raw = (i.status === 'PAID' ? i.paidAt : null) ?? i.dueDate ?? i.transaction?.dueDate ?? i.issuedAt;
+  const d = raw ? new Date(raw) : null;
+  return d && !Number.isNaN(+d) ? d : null;
+};
 
 export default function PaymentHistory() {
   const { palette, isDark } = useTheme();
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const [tab, setTab] = useState<Tab>('completed');
+  const [filter, setFilter] = useState<Filter>('all');
   const [search, setSearch] = useState('');
 
   const { data, isLoading } = useQuery({
@@ -59,178 +45,118 @@ export default function PaymentHistory() {
     staleTime: 30_000,
   });
 
-  const invoices = data?.invoices || [];
-  const completed = useMemo(() => invoices.filter((inv) => inv.status === 'PAID'), [invoices]);
-  const inProgress = useMemo(() => invoices.filter((inv) => inv.status !== 'PAID'), [invoices]);
-  const list = tab === 'completed' ? completed : inProgress;
-
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    const base = q
-      ? list.filter((inv) => {
-          const tag = getInvoiceTag(inv);
-          return (
-            (inv.student?.fullName || '').toLowerCase().includes(q) ||
-            (inv.description || '').toLowerCase().includes(q) ||
-            tag.label.toLowerCase().includes(q)
-          );
-        })
-      : list;
-
-    return [...base].sort((a, b) => {
-      const ad = a.paidAt || a.issuedAt || '';
-      const bd = b.paidAt || b.issuedAt || '';
-      return bd.localeCompare(ad);
-    });
-  }, [list, search]);
+  const invoices = useMemo(() => (data?.invoices ?? []).filter((i) => i.status !== ('CANCELLED' as any)), [data]);
+  const counts = useMemo(() => ({
+    all: invoices.length,
+    open: invoices.filter((i) => i.status !== 'PAID').length,
+    paid: invoices.filter((i) => i.status === 'PAID').length,
+  }), [invoices]);
 
   const groups = useMemo(() => {
-    const map = new Map<string, typeof filtered>();
-    for (const inv of filtered) {
-      const dateStr = inv.paidAt || inv.issuedAt;
-      const key = dateStr ? dateStr.slice(0, 10) : 'unknown';
-      if (!map.has(key)) map.set(key, []);
-      map.get(key)!.push(inv);
+    const q = search.trim().toLowerCase();
+    const list = invoices
+      .filter((i) => (filter === 'all' ? true : filter === 'paid' ? i.status === 'PAID' : i.status !== 'PAID'))
+      .filter((i) => !q || `${i.student?.fullName ?? ''} ${i.description ?? ''} ${i.category ?? ''}`.toLowerCase().includes(q))
+      .sort((a, b) => (dateOf(b)?.getTime() ?? 0) - (dateOf(a)?.getTime() ?? 0));
+    const map = new Map<string, Inv[]>();
+    for (const i of list) {
+      const d = dateOf(i);
+      const key = d ? format(d, 'MMMM yyyy') : 'No date';
+      map.set(key, [...(map.get(key) ?? []), i]);
     }
-    return Array.from(map.entries()).map(([key, items]) => ({
-      key,
-      heading: key === 'unknown' ? 'Unknown date' : dateHeading(items[0].paidAt || items[0].issuedAt),
-      items,
-    }));
-  }, [filtered]);
+    return Array.from(map.entries());
+  }, [invoices, filter, search]);
 
-  const totalPaid = useMemo(
-    () => completed.reduce((sum, inv) => sum + Number(inv.amount || 0), 0),
-    [completed]
-  );
-  const currency = data?.summary?.currency || 'USD';
+  const status = (i: Inv): { text: string; color: string } => {
+    if (i.status === 'PAID') { const d = i.paidAt ? new Date(i.paidAt) : null; return { text: d && !Number.isNaN(+d) ? `Paid ${format(d, 'd MMM')}` : 'Paid', color: palette.textSecondary }; }
+    if (i.status === 'PENDING_VERIFICATION') return { text: 'Under review', color: palette.textSecondary };
+    const d = dueOf(i);
+    const days = d ? Math.round((new Date(d).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 86400000) : null;
+    if (i.status === 'OVERDUE' || (days != null && days < 0)) return { text: days != null && days < 0 ? `Overdue ${-days} day${-days === 1 ? '' : 's'}` : 'Overdue', color: '#FF3B30' };
+    if (i.status === 'PARTIALLY_PAID') return { text: 'Part paid', color: palette.textSecondary };
+    if (days == null) return { text: 'Unpaid', color: palette.textSecondary };
+    return { text: days === 0 ? 'Due today' : days === 1 ? 'Due tomorrow' : `Due in ${days} days`, color: palette.textSecondary };
+  };
+
+  const card = [{ borderRadius: 16, backgroundColor: palette.card, borderWidth: 1, borderColor: palette.cardBorder, overflow: 'hidden' as const }, shadow(1, isDark)];
+  const hairline = { height: 1, backgroundColor: palette.cardBorder };
+  const goBack = () => (router.canGoBack() ? router.back() : router.replace('/(app)/parent/financials' as any));
+  const hasOverdue = invoices.some((i) => i.status !== 'PAID' && i.status !== 'PENDING_VERIFICATION' && (i.status === 'OVERDUE' || (dueOf(i) != null && dueOf(i)!.getTime() < new Date().setHours(0, 0, 0, 0))));
+  const tabs: { k: Filter; label: string; n: number; warn?: boolean }[] = [
+    { k: 'all', label: 'All', n: counts.all },
+    { k: 'open', label: 'To pay', n: counts.open, warn: hasOverdue },
+    { k: 'paid', label: 'Paid', n: counts.paid },
+  ];
 
   return (
-    <View style={[styles.root, { backgroundColor: palette.background }]}>
-      <StatusBar translucent backgroundColor="transparent" barStyle={isDark ? 'light-content' : 'dark-content'} />
+    <View style={{ flex: 1, backgroundColor: palette.background }}>
+      <LinearGradient colors={isDark ? ['rgba(37,99,235,0.30)', 'rgba(37,99,235,0)'] : ['rgba(37,99,235,0.16)', 'rgba(249,115,22,0.05)', 'rgba(249,115,22,0)']} start={{ x: 0.2, y: 0 }} end={{ x: 0.2, y: 1 }} style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 420 }} pointerEvents="none" />
 
-      {/* ── Header ── */}
-      <View style={[styles.header, { paddingTop: insets.top + 10}]}>
-        <TouchableOpacity style={styles.iconBtn} onPress={() => router.replace('/(app)/parent/financials')} hitSlop={10}>
-          <Ionicons name="chevron-back" size={24} color={palette.text} />
-        </TouchableOpacity>
-        <Text style={[styles.headerTitle, { color: palette.text }]}>Payments</Text>
-        <View style={styles.iconBtn} />
+      <View style={{ paddingTop: insets.top, paddingHorizontal: space.lg, height: insets.top + 52, justifyContent: 'center', zIndex: 10 }}>
+        <View pointerEvents="none">
+          <T style={{ textAlign: 'center', fontSize: 18, lineHeight: 24, fontWeight: '700', letterSpacing: -0.2 }}>Payments</T>
+        </View>
+        <View style={{ position: 'absolute', left: space.lg, top: insets.top + 6, zIndex: 2 }}>
+          <GlassIconButton symbol="chevron.left" size="regular" color={palette.text} onPress={() => { tick(); goBack(); }} />
+        </View>
       </View>
 
-      {/* ── Summary strip ── */}
-      <View style={styles.summaryBlock}>
-        <Text style={[styles.summaryLabel, { color: palette.textMuted }]}>Total Paid</Text>
-        <Text style={[styles.summaryAmount, { color: palette.text }]}>{formatCurrency(totalPaid, currency)}</Text>
-      </View>
+      <ScrollView showsVerticalScrollIndicator={false} keyboardDismissMode="on-drag" contentContainerStyle={{ paddingHorizontal: space.xl, paddingBottom: insets.bottom + 40 }}>
+        {/* Search */}
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, height: 40, borderRadius: 12, paddingHorizontal: 12, marginTop: space.md, backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(60,60,67,0.09)' }}>
+          <Ionicons name="search" size={16} color={palette.textSecondary} />
+          <TextInput value={search} onChangeText={setSearch} placeholder="Search" placeholderTextColor={palette.textSecondary} keyboardAppearance={isDark ? 'dark' : 'light'} style={{ flex: 1, fontSize: 16, color: palette.text, paddingVertical: 0 }} returnKeyType="search" />
+          {search ? (
+            <TouchableOpacity onPress={() => setSearch('')} hitSlop={10}><Ionicons name="close-circle" size={16} color={palette.textSecondary} /></TouchableOpacity>
+          ) : null}
+        </View>
 
-      {/* ── Search ── */}
-      <View style={[styles.searchRow, { backgroundColor: isDark ? '#ffffff0e' : '#0000000a' }]}>
-        <Ionicons name="search-outline" size={16} color={palette.textMuted} />
-        <TextInput
-          style={[styles.searchInput, { color: palette.text }]}
-          placeholder="Search transactions"
-          placeholderTextColor={palette.textMuted}
-          value={search}
-          onChangeText={setSearch}
-          keyboardAppearance={isDark ? 'dark' : 'light'}
-        />
-        {search.length > 0 && (
-          <TouchableOpacity onPress={() => setSearch('')} hitSlop={8}>
-            <Ionicons name="close-circle" size={16} color={palette.textMuted} />
-          </TouchableOpacity>
-        )}
-      </View>
+        {/* Segmented filter */}
+        <View style={{ flexDirection: 'row', padding: 3, borderRadius: 11, marginTop: space.md, backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(60,60,67,0.09)' }}>
+          {tabs.map((t) => {
+            const on = filter === t.k;
+            return (
+              <TouchableOpacity key={t.k} activeOpacity={0.8} onPress={() => { tick(); setFilter(t.k); }} style={[{ flex: 1, height: 32, borderRadius: 9, alignItems: 'center', justifyContent: 'center' }, on && [{ backgroundColor: isDark ? 'rgba(255,255,255,0.16)' : '#FFFFFF' }, shadow(1, isDark)]]}>
+                <T variant="captionStrong" style={{ color: on ? palette.text : palette.textSecondary }}>
+                  {t.label}
+                  {t.k === 'open' ? (
+                    <T variant="captionStrong" style={{ color: t.warn && t.n > 0 ? '#FF3B30' : palette.primary }}>{` (${t.n})`}</T>
+                  ) : null}
+                </T>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
 
-      {/* ── Tabs ── */}
-      <View style={[styles.tabRow, { borderBottomColor: palette.border }]}>
-        <TouchableOpacity style={styles.tabBtn} onPress={() => setTab('completed')} activeOpacity={0.75}>
-          <Text style={[styles.tabTxt, { color: tab === 'completed' ? palette.primary : palette.textMuted }]}>
-            Completed ({completed.length})
-          </Text>
-          {tab === 'completed' && <View style={[styles.tabIndicator, { backgroundColor: palette.primary }]} />}
-        </TouchableOpacity>
-        <TouchableOpacity style={styles.tabBtn} onPress={() => setTab('in-progress')} activeOpacity={0.75}>
-          <Text style={[styles.tabTxt, { color: tab === 'in-progress' ? palette.primary : palette.textMuted }]}>
-            In progress ({inProgress.length})
-          </Text>
-          {tab === 'in-progress' && <View style={[styles.tabIndicator, { backgroundColor: palette.primary }]} />}
-        </TouchableOpacity>
-      </View>
-
-      {/* ── List ── */}
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: insets.bottom + 40 }}>
-        {isLoading ? (
-          <View style={styles.emptyBlock}>
-            <Ionicons name="time-outline" size={28} color={palette.textMuted} />
-            <Text style={[styles.emptyText, { color: palette.textMuted }]}>Loading…</Text>
-          </View>
-        ) : groups.length === 0 ? (
-          <View style={styles.emptyBlock}>
-            <Ionicons name="receipt-outline" size={32} color={palette.textMuted} />
-            <Text style={[styles.emptyText, { color: palette.text }]}>
-              {search ? 'No matching transactions' : tab === 'completed' ? 'No payments yet' : 'Nothing in progress'}
-            </Text>
-            <Text style={[styles.emptySubText, { color: palette.textMuted }]}>
-              {tab === 'completed' ? 'Completed payments will show up here.' : 'Invoices that are still pending will show up here.'}
-            </Text>
+        {isLoading ? null : groups.length === 0 ? (
+          <View style={{ alignItems: 'center', paddingTop: 60, gap: 8 }}>
+            <Ionicons name="receipt-outline" size={30} color={palette.textSecondary} />
+            <T variant="bodyStrong">{search ? 'No matches' : filter === 'paid' ? 'No payments yet' : filter === 'open' ? 'Nothing to pay' : 'No invoices'}</T>
+            <T variant="caption" tone="muted" style={{ textAlign: 'center' }}>{search ? 'Try a different name or word.' : 'Invoices from the school show up here.'}</T>
           </View>
         ) : (
-          groups.map((group) => (
-            <View key={group.key} style={{ marginBottom: 8 }}>
-              <Text style={[styles.dateHeading, { color: palette.textMuted }]}>{group.heading}</Text>
-              <View style={[styles.groupCard, { backgroundColor: palette.card, borderColor: palette.border }]}>
-                {group.items.map((inv, idx) => {
-                  const tagInfo = getInvoiceTag(inv);
-                  const isPaid = inv.status === 'PAID';
-                  const statusColor = isPaid
-                    ? '#10B981'
-                    : inv.status === 'PENDING_VERIFICATION'
-                      ? '#3B82F6'
-                      : inv.status === 'OVERDUE'
-                        ? '#EF4444'
-                        : '#F59E0B';
+          groups.map(([month, items]) => (
+            <View key={month}>
+              <T variant="captionStrong" tone="muted" style={{ marginTop: space.xl, marginBottom: space.sm, marginLeft: 4 }}>{month}</T>
+              <View style={card}>
+                {items.map((i, n) => {
+                  const st = status(i);
                   return (
-                    <View
-                      key={inv.id}
-                      style={[
-                        styles.txRow,
-                        idx !== group.items.length - 1 && {
-                          borderBottomWidth: StyleSheet.hairlineWidth,
-                          borderBottomColor: palette.border,
-                        },
-                      ]}>
-                      <View style={[styles.txIcon, { backgroundColor: statusColor + '18' }]}>
-                        <Ionicons
-                          name={isPaid ? 'checkmark' : inv.status === 'OVERDUE' ? 'alert' : 'time-outline'}
-                          size={16}
-                          color={statusColor}
-                        />
+                    <View key={i.id}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: space.lg, paddingVertical: 13 }}>
+                        <View style={{ width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.cardTertiary }}>
+                          <Ionicons name={iconOf(i)} size={18} color={palette.text} />
+                        </View>
+                        <View style={{ flex: 1 }}>
+                          <T variant="bodyStrong" numberOfLines={1}>{i.description || 'School fee'}</T>
+                          <T variant="caption" tone="muted" numberOfLines={1}>{first(i.student?.fullName)}{i.term ? ` · ${i.term}` : ''}</T>
+                        </View>
+                        <View style={{ alignItems: 'flex-end' }}>
+                          <T variant="bodyStrong">{money(i.status === 'PAID' ? i.amount : owed(i))}</T>
+                          <T variant="captionStrong" style={{ color: st.color }}>{st.text}</T>
+                        </View>
                       </View>
-                      <View style={{ flex: 1 }}>
-                        <Text style={[styles.txTitle, { color: palette.text }]} numberOfLines={1}>
-                          {inv.description || tagInfo.label}
-                        </Text>
-                        <Text style={[styles.txSub, { color: palette.textMuted }]} numberOfLines={1}>
-                          {inv.student?.fullName || 'Student'} · {tagInfo.label}
-                        </Text>
-                      </View>
-                      <View style={{ alignItems: 'flex-end' }}>
-                        <Text style={[styles.txAmount, { color: palette.text }]}>
-                          {formatCurrency(Number(inv.amount || 0), inv.currency)}
-                        </Text>
-                        <Text style={[styles.txStatus, { color: statusColor }]}>
-                          {isPaid
-                            ? 'Paid'
-                            : inv.status === 'PENDING_VERIFICATION'
-                              ? 'Under Review'
-                              : inv.status === 'OVERDUE'
-                                ? 'Overdue'
-                                : inv.status === 'PARTIALLY_PAID'
-                                  ? 'Partial'
-                                  : 'Unpaid'}
-                        </Text>
-                      </View>
+                      {n < items.length - 1 ? <View style={[hairline, { marginLeft: 66 }]} /> : null}
                     </View>
                   );
                 })}
@@ -242,64 +168,3 @@ export default function PaymentHistory() {
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  root: { flex: 1 },
-
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 12,
-    paddingBottom: 12,
-  },
-  iconBtn: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
-  headerTitle: { fontFamily: 'Cabinet-Bold', fontSize: 17, letterSpacing: -0.3 },
-
-  summaryBlock: { alignItems: 'center', paddingVertical: 20 },
-  summaryLabel: {
-    fontFamily: 'NunitoSemiBold',
-    fontSize: 11,
-    letterSpacing: 0.4,
-    textTransform: 'uppercase',
-  },
-  summaryAmount: { fontFamily: 'Cabinet-Bold', fontSize: 28, letterSpacing: -1, marginTop: 4 },
-
-  searchRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginHorizontal: 20,
-    marginBottom: 14,
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    gap: 8,
-  },
-  searchInput: { flex: 1, fontFamily: 'Nunito', fontSize: 14 },
-
-  tabRow: { flexDirection: 'row', paddingHorizontal: 20, borderBottomWidth: StyleSheet.hairlineWidth },
-  tabBtn: { marginRight: 24, paddingBottom: 12, alignItems: 'center' },
-  tabTxt: { fontFamily: 'NunitoBold', fontSize: 14 },
-  tabIndicator: { marginTop: 8, height: 2, width: '100%', borderRadius: 1 },
-
-  dateHeading: {
-    fontFamily: 'NunitoBold',
-    fontSize: 11,
-    letterSpacing: 0.5,
-    textTransform: 'uppercase',
-    paddingHorizontal: 20,
-    marginTop: 18,
-    marginBottom: 8,
-  },
-  groupCard: { marginHorizontal: 20, borderRadius: 16, borderWidth: 1, overflow: 'hidden' },
-  txRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 12 },
-  txIcon: { width: 34, height: 34, borderRadius: 10, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
-  txTitle: { fontFamily: 'NunitoBold', fontSize: 13.5 },
-  txSub: { fontFamily: 'Nunito', fontSize: 11.5, marginTop: 2 },
-  txAmount: { fontFamily: 'NunitoBlack', fontSize: 14 },
-  txStatus: { fontFamily: 'NunitoSemiBold', fontSize: 10.5, marginTop: 2 },
-
-  emptyBlock: { alignItems: 'center', paddingTop: 60, gap: 10 },
-  emptyText: { fontFamily: 'NunitoSemiBold', fontSize: 15 },
-  emptySubText: { fontFamily: 'Nunito', fontSize: 13, textAlign: 'center', paddingHorizontal: 40 },
-});

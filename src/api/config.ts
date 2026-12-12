@@ -33,14 +33,33 @@ const FALLBACK = {
   },
 };
 
+// Dev only: the machine serving the JS bundle (Metro) is the machine running the
+// API, so follow its address instead of a hard-coded LAN IP that changes whenever
+// the Mac joins another network. Works for the simulator (localhost) and phones.
+const metroHost = (): string | undefined => {
+  if (!__DEV__) return undefined;
+  try {
+    const scriptURL: string | undefined = require('react-native').NativeModules?.SourceCode?.scriptURL;
+    return scriptURL?.match(/^https?:\/\/([^:/]+)/)?.[1];
+  } catch {
+    return undefined;
+  }
+};
+const followMetro = (url: string | undefined) => {
+  const host = metroHost();
+  if (!url || !host) return url;
+  // Only rewrite private-network / loopback hosts, never a real domain.
+  return url.replace(/^(https?:\/\/)(192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|localhost)(?=[:/]|$)/, `$1${host}`);
+};
+
 const resolveApiUrl = () => {
-  if (explicitApiUrl) return explicitApiUrl;
+  if (explicitApiUrl) return followMetro(explicitApiUrl)!;
   if (envName === 'development') return explicitDevApiUrl || FALLBACK.development.API_URL;
   return explicitProdApiUrl || FALLBACK.production.API_URL;
 };
 
 const resolveWebUrl = () => {
-  if (explicitWebUrl) return explicitWebUrl;
+  if (explicitWebUrl) return followMetro(explicitWebUrl)!;
   if (envName === 'development') return explicitDevWebUrl || FALLBACK.development.WEB_URL;
   return explicitProdWebUrl || FALLBACK.production.WEB_URL;
 };
@@ -67,6 +86,7 @@ export const API_ENDPOINTS = {
     myChildren: '/parents/my-children',
     myFinancials: '/parents/my-financials',
     myClassroom: '/parents/my-classroom',
+    myAttendance: '/parents/my-attendance',
     performance: '/parents/performance',
   },
   permissions: {
@@ -78,6 +98,20 @@ export const API_ENDPOINTS = {
     create: '/attendance/mark',
     markBulk: '/attendance/mark-bulk',
     summary: '/attendance/stats',
+  },
+  // Campus check-in / check-out (distinct from in-class attendance)
+  schoolEntry: {
+    roster: '/school-entry/roster',
+    mark: '/school-entry/mark',
+    markBulk: '/school-entry/mark-bulk',
+    student: '/school-entry/student',
+    overview: '/school-entry/analytics/overview',
+  },
+  // In-class attendance (teacher marks their subject in a section)
+  classAttendance: {
+    myClasses: '/attendance/my-classes',
+    roster: '/attendance/class',
+    mark: '/attendance/class/mark',
   },
   conduct: {
     records: '/conduct/records',

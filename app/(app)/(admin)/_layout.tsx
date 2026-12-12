@@ -19,6 +19,7 @@ import { chatService } from '@/api/services/chat.service';
 import { useTheme } from '@/context/ThemeContext';
 import { useAuth } from '@/context/AuthContext';
 import { chatQueryKeys } from '@/api/queryKeys/chat';
+import { CreateSheet, type CreateItem } from '@/components/connect';
 
 const { width } = Dimensions.get('window');
 
@@ -30,6 +31,13 @@ const MORE_ITEMS = [
     label: 'Events',
     color: '#F59E0B',
     route: '/(app)/(admin)/events',
+  },
+  {
+    id: 'polls',
+    icon: 'bar-chart-outline' as const,
+    label: 'Polls',
+    color: '#8B5CF6',
+    route: '/(app)/(admin)/polls',
   },
   {
     id: 'settings',
@@ -46,6 +54,42 @@ export default function AdminLayout() {
   const { palette, isDark } = useTheme();
   const { session } = useAuth();
   const [showMore, setShowMore] = useState(false);
+  const [showCreate, setShowCreate] = useState(false);
+
+  const createItems: CreateItem[] = [
+    {
+      key: 'announcement',
+      icon: 'megaphone-outline',
+      label: 'Announcement',
+      description: 'Share news with the whole school',
+      color: '#005EC4',
+      onPress: () => router.push('/(app)/(admin)/compose-announcement' as any),
+    },
+    {
+      key: 'event',
+      icon: 'calendar-outline',
+      label: 'Event',
+      description: 'Add something to the school calendar',
+      color: '#F59E0B',
+      onPress: () => router.push('/(app)/(admin)/compose-event' as any),
+    },
+    {
+      key: 'moment',
+      icon: 'images-outline',
+      label: 'Moment',
+      description: 'Post a photo album from class or an activity',
+      color: '#EC4899',
+      onPress: () => router.push('/(app)/(create)/moment' as any),
+    },
+    {
+      key: 'poll',
+      icon: 'bar-chart-outline',
+      label: 'Poll',
+      description: 'Ask a quick question and collect votes',
+      color: '#8B5CF6',
+      onPress: () => router.push('/(app)/(create)/poll' as any),
+    },
+  ];
 
   const { data: unreadData } = useQuery({
     queryKey: chatQueryKeys.unreadCount(session?.user?.id),
@@ -86,7 +130,7 @@ export default function AdminLayout() {
       <Tabs
         tabBar={({ state, navigation }) => {
           const currentRoute = state.routes[state.index].name;
-          const isMiddleActive = currentRoute === 'compose-announcement';
+          const isMiddleActive = showCreate;
 
           Animated.spring(middleScale, {
             toValue: isMiddleActive ? 0.92 : 1,
@@ -135,7 +179,7 @@ export default function AdminLayout() {
                     activeOpacity={1}
                     onPress={() => {
                       triggerHaptic('medium');
-                      navigation.navigate('compose-announcement');
+                      setShowCreate(true);
                     }}>
                     <Animated.View
                       style={[
@@ -181,15 +225,23 @@ export default function AdminLayout() {
         screenOptions={{ headerShown: false, tabBarShowLabel: false }}>
         <Tabs.Screen name="index" />
         <Tabs.Screen name="announcements" />
-        <Tabs.Screen name="compose-announcement" />
         <Tabs.Screen name="communication" />
         {/* Stack-only screens (hidden from tab bar, reached via router.push) */}
+        <Tabs.Screen name="compose-announcement" options={{ href: null }} />
+        <Tabs.Screen name="polls" options={{ href: null }} />
         <Tabs.Screen name="profile" options={{ href: null }} />
         <Tabs.Screen name="events" options={{ href: null }} />
         <Tabs.Screen name="compose-event" options={{ href: null }} />
         <Tabs.Screen name="notifications" options={{ href: null }} />
         <Tabs.Screen name="feedback" options={{ href: null }} />
       </Tabs>
+
+      {/* ── Create sheet ── */}
+      <CreateSheet
+        visible={showCreate}
+        onClose={() => setShowCreate(false)}
+        items={createItems}
+      />
 
       {/* ── More bottom sheet ── */}
       <Modal

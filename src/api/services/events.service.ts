@@ -12,7 +12,22 @@ export interface SchoolEventApi {
   category: 'Academic' | 'Sports' | 'Cultural' | 'Admin';
   gradeTarget?: string | null;
   audience: string;
+  thumbnailUrl?: string | null;
   createdAt: string;
+}
+
+export interface EventInput {
+  title: string;
+  description?: string;
+  eventDate: string;
+  endDate?: string;
+  time?: string;
+  location?: string;
+  organizer?: string;
+  category?: string;
+  gradeTarget?: string;
+  audience?: string;
+  thumbnailUrl?: string;
 }
 
 export interface MomentApi {
@@ -39,22 +54,11 @@ export const eventsService = {
     return apiClient.get<SchoolEventApi[]>('/events/upcoming', { limit });
   },
 
-  async createEvent(dto: {
-    title: string;
-    description?: string;
-    eventDate: string;
-    endDate?: string;
-    time?: string;
-    location?: string;
-    organizer?: string;
-    category?: string;
-    gradeTarget?: string;
-    audience?: string;
-  }) {
+  async createEvent(dto: EventInput) {
     return apiClient.post<SchoolEventApi>('/events', dto);
   },
 
-  async updateEvent(id: string, dto: Partial<ReturnType<typeof eventsService.createEvent>>) {
+  async updateEvent(id: string, dto: Partial<EventInput>) {
     return apiClient.patch<SchoolEventApi>(`/events/${id}`, dto);
   },
 
@@ -74,6 +78,7 @@ export const momentsService = {
     sectionId?: string;
     classLabel?: string;
     photoUrls: string[];
+    status?: 'DRAFT' | 'PUBLISHED';
   }) {
     return apiClient.post<MomentApi>('/moments', dto);
   },

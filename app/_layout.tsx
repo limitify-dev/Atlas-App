@@ -21,16 +21,7 @@ import {
   focusManager,
   onlineManager,
 } from '@tanstack/react-query';
-import {
-  useFonts,
-  Nunito_400Regular,
-  Nunito_500Medium,
-  Nunito_600SemiBold,
-  Nunito_700Bold,
-  Nunito_800ExtraBold,
-  Nunito_900Black,
-} from '@expo-google-fonts/nunito';
-import { Montserrat_900Black } from '@expo-google-fonts/montserrat';
+import '@/lib/systemFont';
 
 SplashScreen.preventAutoHideAsync();
 
@@ -99,21 +90,6 @@ function RootLayout() {
     const t = setTimeout(() => setMinTimeElapsed(true), MIN_SPLASH_MS);
     return () => clearTimeout(t);
   }, []);
-  const [fontsLoaded] = useFonts({
-    Cabinet: require('../assets/fonts/CabinetGrotesk-Variable.ttf'),
-    'Cabinet-Medium': require('../assets/fonts/CabinetGrotesk-Medium.ttf'),
-    'Cabinet-Bold': require('../assets/fonts/CabinetGrotesk-Bold.ttf'),
-    'Cabinet-ExtraBold': require('../assets/fonts/CabinetGrotesk-Extrabold.ttf'),
-    'Cabinet-Black': require('../assets/fonts/CabinetGrotesk-Black.ttf'),
-    Nunito: Nunito_400Regular,
-    NunitoMedium: Nunito_500Medium,
-    NunitoSemiBold: Nunito_600SemiBold,
-    NunitoBold: Nunito_700Bold,
-    NunitoExtraBold: Nunito_800ExtraBold,
-    NunitoBlack: Nunito_900Black,
-    MontserratBlack: Montserrat_900Black,
-  });
-
   const router = useRouter();
   const splashHidden = useRef(false);
 
@@ -143,7 +119,7 @@ function RootLayout() {
     // beneath the splash overlay so the correct screen is already in place when
     // the splash lifts. The navigator is always mounted (see render below), so
     // there's no "no navigator" race.
-    if (isLoading || !fontsLoaded) return;
+    if (isLoading) return;
 
     if (!session) {
       router.replace('/(auth)/login');
@@ -170,13 +146,13 @@ function RootLayout() {
         router.replace('/(app)/(admin)');
       }
     }
-  }, [session, isLoading, fontsLoaded]);
+  }, [session, isLoading]);
 
   // Keep the navigator mounted at all times and lay the splash OVER it while
   // loading (or until the minimum duration passes). Early-returning a bare
   // <SplashOverlay/> instead would unmount the navigator and make the redirect
   // above fire with no navigator to handle it ("Do you have a route named…").
-  const showSplash = isLoading || !fontsLoaded || !minTimeElapsed;
+  const showSplash = isLoading || !minTimeElapsed;
 
   return (
     <SafeAreaProvider>

@@ -1,5 +1,5 @@
-import React, { createContext, useContext, useMemo, type PropsWithChildren } from 'react';
-import { useColorScheme } from 'react-native';
+import React, { createContext, useContext, useEffect, useMemo, type PropsWithChildren } from 'react';
+import { Appearance, useColorScheme } from 'react-native';
 import { useStorageState } from '@/lib/useStorageState';
 
 export type ThemeMode = 'system' | 'light' | 'dark';
@@ -15,6 +15,24 @@ type ThemePalette = {
   input: string;
   chip: string;
   primary: string;
+  /** Deep navy — solid buttons and headers (Unison's primary). */
+  navy: string;
+  /** Third surface level — segmented tracks, wells. */
+  cardTertiary: string;
+  /** Hairline around cards. */
+  cardBorder: string;
+  textSecondary: string;
+  /** Tinted wash of the accent — selected chips, icon tiles, subtle fills. */
+  primarySoft: string;
+  /** Semantic status colours + their washes (for pills, banners, cards). */
+  danger: string;
+  dangerSoft: string;
+  warning: string;
+  warningSoft: string;
+  success: string;
+  successSoft: string;
+  /** Full-screen dim behind modals and sheets. */
+  scrim: string;
 };
 
 type ThemeContextType = {
@@ -29,25 +47,49 @@ type ThemeContextType = {
 const LIGHT_PALETTE: ThemePalette = {
   background: '#F8FAFC',
   card: '#FFFFFF',
-  cardSoft: '#F1F5F9',
+  cardSoft: '#EEF2F7',
   text: '#0F172A',
   textMuted: '#64748B',
+  textSecondary: '#334155',
   border: '#E2E8F0',
+  cardBorder: '#E8EDF5',
+  cardTertiary: '#EEF2F7',
   input: '#FFFFFF',
   chip: '#EEF2FF',
-  primary: '#005EC4',
+  primary: '#2563EB',
+  navy: '#0B1F44',
+  primarySoft: '#E6F0FF',
+  danger: '#EF4444',
+  dangerSoft: '#FCEDEC',
+  warning: '#F59E0B',
+  warningSoft: '#FBF1E1',
+  success: '#22C55E',
+  successSoft: '#E7F4EF',
+  scrim: 'rgba(15, 23, 42, 0.45)',
 };
 
 const DARK_PALETTE: ThemePalette = {
-  background: '#0B1220',
-  card: '#111827',
-  cardSoft: '#1F2937',
-  text: '#E5E7EB',
-  textMuted: '#9CA3AF',
-  border: '#334155',
-  input: '#0F172A',
-  chip: '#1E293B',
-  primary: '#4DA3FF',
+  background: '#000000',
+  card: '#121212',
+  cardSoft: '#1C1C1E',
+  text: '#FFFFFF',
+  textMuted: '#A8A8A8',
+  textSecondary: '#D4D4D4',
+  border: '#262626',
+  cardBorder: '#262626',
+  cardTertiary: '#1C1C1E',
+  input: '#0A0A0A',
+  chip: '#1C1C1E',
+  primary: '#60A5FA',
+  navy: '#2563EB',
+  primarySoft: 'rgba(255,255,255,0.10)',
+  danger: '#FF6B6B',
+  dangerSoft: '#3A1E1E',
+  warning: '#E5B267',
+  warningSoft: '#2E2616',
+  success: '#3FCA8B',
+  successSoft: '#16281F',
+  scrim: 'rgba(0, 0, 0, 0.6)',
 };
 
 const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
@@ -70,6 +112,12 @@ export function ThemeProvider({ children }: PropsWithChildren) {
   }, [mode, systemScheme]);
 
   const isDark = resolvedTheme === 'dark';
+
+  // Native UI (the iOS tab bar, alerts, keyboards) follows the OS appearance, so push the
+  // user's choice down to it; null hands control back to the device.
+  useEffect(() => {
+    Appearance.setColorScheme(mode === 'system' ? null : mode);
+  }, [mode]);
 
   const setMode = (nextMode: ThemeMode) => {
     setStoredMode(nextMode);
@@ -102,5 +150,17 @@ export function useTheme() {
     throw new Error('useTheme must be used within ThemeProvider');
   }
   return context;
+}
+
+/**
+ * Always mirrors the phone's live OS appearance, ignoring any theme a signed-in
+ * user has manually saved in Settings. For screens that render before we know
+ * who's signing in — the auth stack — so the device (not a stored preference
+ * that may belong to whoever used this phone last) decides light vs dark.
+ */
+export function useSystemTheme() {
+  const systemScheme = useColorScheme();
+  const isDark = systemScheme === 'dark';
+  return { isDark, palette: isDark ? DARK_PALETTE : LIGHT_PALETTE };
 }
 

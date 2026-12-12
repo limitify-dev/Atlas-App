@@ -18,13 +18,15 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import * as Haptics from 'expo-haptics';
 
 import { momentsService, type MomentApi } from '@/api/services/events.service';
 import { CachedImage as Image, prefetchImageUris } from '@/components/ui/CachedImage';
 import { useAuth } from '@/context/AuthContext';
 import { useTheme } from '@/context/ThemeContext';
+import { elevation } from '@/components/connect';
 
 const CLASS_COLORS = ['#4285F4', '#34A853', '#FBBC04', '#EA4335', '#9C27B0', '#FF6D00', '#00ACC1'];
 function formatDateHeader(iso: string): string {
@@ -565,9 +567,11 @@ function MomentViewer({
 export default function MomentsScreen() {
   const router = useRouter();
   const { width } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
   const { palette, isDark } = useTheme();
   const { session } = useAuth();
   const user = session?.user;
+  const canCreate = user?.role === 'ADMIN' || user?.role === 'SUPER_ADMIN';
 
   const [moments, setMoments] = useState<MomentApi[]>([]);
   const [activeFilter, setActiveFilter] = useState('All');
@@ -617,9 +621,12 @@ export default function MomentsScreen() {
     }
   }, []);
 
-  useEffect(() => {
-    load();
-  }, [load]);
+  // Refetch on focus so a moment just published in the Studio shows up here.
+  useFocusEffect(
+    useCallback(() => {
+      load();
+    }, [load]),
+  );
 
   useEffect(() => {
     if (activeFilter !== 'All' && !filters.some((filter) => filter.key === activeFilter)) {
@@ -796,6 +803,24 @@ export default function MomentsScreen() {
         />
       )}
 
+      {canCreate && (
+        <TouchableOpacity
+          activeOpacity={0.85}
+          accessibilityRole="button"
+          accessibilityLabel="Create a new moment"
+          onPress={() => {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+            router.push('/(app)/(create)/moment' as any);
+          }}
+          style={[
+            styles.fab,
+            elevation.lifted,
+            { backgroundColor: palette.primary, bottom: insets.bottom + 24 },
+          ]}>
+          <Ionicons name="add" size={28} color="#fff" />
+        </TouchableOpacity>
+      )}
+
       <Modal
         visible={!!detailMoment}
         animationType="fade"
@@ -873,6 +898,15 @@ const styles = StyleSheet.create({
   flex: { flex: 1 },
   screen: { flex: 1 },
   centered: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  fab: {
+    position: 'absolute',
+    right: 20,
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   header: {
     minHeight: 62,
     flexDirection: 'row',

@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import {
   View,
   Text,
@@ -8,10 +8,14 @@ import {
   Linking,
   StyleSheet,
   Dimensions,
+  Alert,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import { useQueryClient } from '@tanstack/react-query';
+import { announcementsService } from '@/api/services/announcements.service';
+import { useAuth } from '@/context/AuthContext';
 import { useTheme } from '@/context/ThemeContext';
 import RichAnnouncementText from '@/components/ui/RichAnnouncementText';
 
@@ -42,7 +46,9 @@ function formatDistanceSafe(dateStr?: string | null) {
 export default function AnnouncementDetail() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { isDark, palette } = useTheme();
+  const queryClient = useQueryClient();
+  const { session } = useAuth();
+  const { palette } = useTheme();
   const params = useLocalSearchParams<{
     id: string;
     title: string;
@@ -52,7 +58,82 @@ export default function AnnouncementDetail() {
     ctaType: string;
     ctaUrl: string;
     publishedAt: string;
+    audience: string;
+    priority: string;
+    isPinned: string;
   }>();
+
+  const isAdmin = session?.user?.role === 'ADMIN' || session?.user?.role === 'SUPER_ADMIN';
+  const [pinned, setPinned] = useState(params.isPinned === '1' || params.isPinned === 'true');
+  const [working, setWorking] = useState(false);
+
+  const invalidate = useCallback(() => {
+    queryClient.invalidateQueries({ predicate: (q) => q.queryKey.includes('announcements') });
+    queryClient.invalidateQueries({
+      predicate: (q) => q.queryKey.some((k) => typeof k === 'string' && k.includes('announcement')),
+    });
+  }, [queryClient]);
+
+  const openManageMenu = useCallback(() => {
+    Alert.alert(params.title || 'Announcement', undefined, [
+      {
+        text: 'Edit',
+        onPress: () =>
+          router.push({
+            pathname: '/(app)/(admin)/compose-announcement' as any,
+            params: {
+              mode: 'edit',
+              id: params.id,
+              title: params.title,
+              content: params.content,
+              imageUrl: params.imageUrl,
+              ctaLabel: params.ctaLabel,
+              ctaType: params.ctaType,
+              ctaUrl: params.ctaUrl,
+            },
+          }),
+      },
+      {
+        text: pinned ? 'Unpin' : 'Pin to top',
+        onPress: async () => {
+          setWorking(true);
+          try {
+            await announcementsService.togglePin(params.id, !pinned);
+            setPinned((v) => !v);
+            invalidate();
+          } catch (e: any) {
+            Alert.alert('Couldn’t update pin', e?.message || 'Please try again.');
+          } finally {
+            setWorking(false);
+          }
+        },
+      },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: () =>
+          Alert.alert('Delete announcement?', 'This removes it for everyone.', [
+            { text: 'Cancel', style: 'cancel' },
+            {
+              text: 'Delete',
+              style: 'destructive',
+              onPress: async () => {
+                setWorking(true);
+                try {
+                  await announcementsService.deleteAnnouncement(params.id);
+                  invalidate();
+                  router.back();
+                } catch (e: any) {
+                  Alert.alert('Couldn’t delete', e?.message || 'Please try again.');
+                  setWorking(false);
+                }
+              },
+            },
+          ]),
+      },
+      { text: 'Cancel', style: 'cancel' },
+    ]);
+  }, [invalidate, params, pinned, router]);
 
   const handleCtaPress = useCallback(async () => {
     if (params.ctaType === 'BOOK_SESSION') {
@@ -88,9 +169,21 @@ export default function AnnouncementDetail() {
           <TouchableOpacity onPress={() => router.back()} hitSlop={12} style={styles.backBtn}>
             <Ionicons name="arrow-back" size={22} color="#fff" />
           </TouchableOpacity>
-          {params.publishedAt ? (
-            <Text style={styles.ribbonTime}>{formatDistanceSafe(params.publishedAt)}</Text>
-          ) : null}
+          <View style={styles.ribbonNavRight}>
+            {params.publishedAt ? (
+              <Text style={styles.ribbonTime}>{formatDistanceSafe(params.publishedAt)}</Text>
+            ) : null}
+            {isAdmin && (
+              <TouchableOpacity
+                onPress={openManageMenu}
+                disabled={working}
+                hitSlop={12}
+                style={styles.backBtn}
+                accessibilityLabel="Manage announcement">
+                <Ionicons name="ellipsis-horizontal" size={22} color="#fff" />
+              </TouchableOpacity>
+            )}
+          </View>
         </View>
 
         {/* Title — left-aligned, generous size */}
@@ -159,6 +252,11 @@ const styles = StyleSheet.create({
     height: 36,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  ribbonNavRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
   },
   ribbonTime: {
     fontFamily: 'Nunito',

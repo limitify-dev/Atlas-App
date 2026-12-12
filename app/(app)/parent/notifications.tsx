@@ -144,8 +144,8 @@ export default function ParentNotifications() {
 
     if (type.includes('PERMISSION') && item.data?.studentId) {
       router.push({
-        pathname: '/(app)/parent/academics/student',
-        params: { studentId: String(item.data.studentId), tab: 'discipline' },
+        pathname: '/(app)/parent/academics/discipline',
+        params: { studentId: String(item.data.studentId) },
       } as any);
       return;
     }

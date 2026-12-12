@@ -1,13 +1,33 @@
 import React, { useState } from 'react';
-import { View, Text, ScrollView, StatusBar, TouchableOpacity, TextInput } from 'react-native';
+import {
+  View,
+  Text,
+  ScrollView,
+  StatusBar,
+  TouchableOpacity,
+  TextInput,
+  StyleSheet,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useQuery } from '@tanstack/react-query';
 import { Ionicons } from '@expo/vector-icons';
+import { useRouter } from 'expo-router';
+import { format } from 'date-fns';
 import { useTheme } from '@/context/ThemeContext';
 import { teacherAcademicsService } from '@/api/services/teacher-academics.service';
+import { eventsService, SchoolEventApi } from '@/api/services/events.service';
+import { CachedImage as Image } from '@/components/ui/CachedImage';
+
+const CAT_COLORS: Record<string, string> = {
+  Academic: '#3B82F6',
+  Sports: '#10B981',
+  Cultural: '#8B5CF6',
+  Admin: '#F59E0B',
+};
 
 export default function TeacherHome() {
   const { palette, isDark } = useTheme();
+  const router = useRouter();
   const [dateFilter, setDateFilter] = useState('');
   const [studentId, setStudentId] = useState('');
   const [consultationDate, setConsultationDate] = useState('');
@@ -24,6 +44,12 @@ export default function TeacherHome() {
   });
 
   const slots = data?.items || [];
+
+  const { data: eventsData } = useQuery({
+    queryKey: ['teacher', 'upcoming-events'],
+    queryFn: async () => (await eventsService.getUpcomingEvents(6)).data ?? [],
+  });
+  const upcomingEvents: SchoolEventApi[] = Array.isArray(eventsData) ? eventsData : [];
   const createBooking = async () => {
     setSubmitMessage(null);
     try {
@@ -59,6 +85,46 @@ export default function TeacherHome() {
       </View>
 
       <ScrollView className="flex-1 px-6 pt-4">
+        <TouchableOpacity
+          onPress={() => router.push('/(app)/(teacher)/attendance' as any)}
+          className="mb-4 flex-row items-center gap-3 rounded-2xl p-4"
+          style={{ borderWidth: 1, borderColor: palette.border, backgroundColor: palette.card }}>
+          <View
+            className="h-9 w-9 items-center justify-center rounded-lg"
+            style={{ backgroundColor: palette.cardSoft }}>
+            <Ionicons name="checkbox-outline" size={18} color={palette.primary} />
+          </View>
+          <View className="flex-1">
+            <Text className="font-n-bold text-sm" style={{ color: palette.text }}>
+              Take Attendance
+            </Text>
+            <Text className="font-n-regular text-xs" style={{ color: palette.textMuted }}>
+              In-class attendance for your subjects
+            </Text>
+          </View>
+          <Ionicons name="chevron-forward" size={16} color={palette.textMuted} />
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          onPress={() => router.push('/(app)/(teacher)/school-entry' as any)}
+          className="mb-4 flex-row items-center gap-3 rounded-2xl p-4"
+          style={{ borderWidth: 1, borderColor: palette.border, backgroundColor: palette.card }}>
+          <View
+            className="h-9 w-9 items-center justify-center rounded-lg"
+            style={{ backgroundColor: palette.cardSoft }}>
+            <Ionicons name="enter-outline" size={18} color={palette.primary} />
+          </View>
+          <View className="flex-1">
+            <Text className="font-n-bold text-sm" style={{ color: palette.text }}>
+              Campus Entry
+            </Text>
+            <Text className="font-n-regular text-xs" style={{ color: palette.textMuted }}>
+              Record a student the gate missed today
+            </Text>
+          </View>
+          <Ionicons name="chevron-forward" size={16} color={palette.textMuted} />
+        </TouchableOpacity>
+
         <View className="mb-4 flex-row items-center justify-between">
           <Text className="font-n-black text-lg" style={{ color: palette.text }}>
             Consultation Day
@@ -102,6 +168,106 @@ export default function TeacherHome() {
               </Text>
             </View>
           ))
+        )}
+
+        {/* ── Upcoming School Events ── */}
+        <View className="mt-6 mb-2">
+          <Text className="font-n-black text-lg" style={{ color: palette.text }}>
+            Upcoming Events
+          </Text>
+        </View>
+        {upcomingEvents.length > 0 ? (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={{ gap: 12, paddingBottom: 4 }}>
+            {upcomingEvents.map((ev) => {
+              const color = CAT_COLORS[ev.category] ?? '#64748B';
+              return (
+                <View
+                  key={ev.id}
+                  style={[
+                    styles.evCard,
+                    { backgroundColor: palette.card, borderColor: palette.border },
+                  ]}>
+                  <View
+                    style={[
+                      styles.evLeft,
+                      !ev.thumbnailUrl && { backgroundColor: color + '18' },
+                    ]}>
+                    {ev.thumbnailUrl ? (
+                      <>
+                        <Image
+                          source={{ uri: ev.thumbnailUrl }}
+                          style={StyleSheet.absoluteFill}
+                          resizeMode="cover"
+                        />
+                        <View style={styles.evLeftDateChip}>
+                          <Text style={styles.evLeftDay}>
+                            {format(new Date(ev.eventDate), 'd')}
+                          </Text>
+                          <Text style={styles.evLeftMonth}>
+                            {format(new Date(ev.eventDate), 'MMM').toUpperCase()}
+                          </Text>
+                        </View>
+                      </>
+                    ) : (
+                      <>
+                        <Text style={[styles.evLeftMonthPlain, { color }]}>
+                          {format(new Date(ev.eventDate), 'MMM').toUpperCase()}
+                        </Text>
+                        <Text style={[styles.evLeftDayPlain, { color }]}>
+                          {format(new Date(ev.eventDate), 'd')}
+                        </Text>
+                      </>
+                    )}
+                  </View>
+                  <View style={styles.evBody}>
+                    <Text
+                      style={[styles.evTitle, { color: palette.text }]}
+                      numberOfLines={2}>
+                      {ev.title}
+                    </Text>
+                    {ev.location && (
+                      <View style={styles.evLocRow}>
+                        <Ionicons
+                          name="location-outline"
+                          size={11}
+                          color={palette.textMuted}
+                        />
+                        <Text
+                          style={[styles.evLoc, { color: palette.textMuted }]}
+                          numberOfLines={1}>
+                          {ev.location}
+                        </Text>
+                      </View>
+                    )}
+                    <View style={[styles.evCatBadge, { backgroundColor: color + '18' }]}>
+                      <Text style={[styles.evCatText, { color }]}>{ev.category}</Text>
+                    </View>
+                  </View>
+                </View>
+              );
+            })}
+          </ScrollView>
+        ) : (
+          <View
+            className="rounded-2xl p-4 flex-row items-center"
+            style={{ borderWidth: 1, borderColor: palette.border, backgroundColor: palette.card }}>
+            <View
+              className="h-10 w-10 rounded-full items-center justify-center"
+              style={{ backgroundColor: '#8B5CF620' }}>
+              <Ionicons name="calendar-outline" size={20} color="#8B5CF6" />
+            </View>
+            <View className="flex-1 ml-3">
+              <Text className="font-n-bold text-sm" style={{ color: palette.text }}>
+                No upcoming events
+              </Text>
+              <Text className="font-n-regular text-xs mt-0.5" style={{ color: palette.textMuted }}>
+                School events will appear here when scheduled.
+              </Text>
+            </View>
+          </View>
         )}
 
         <View
@@ -176,3 +342,47 @@ export default function TeacherHome() {
     </SafeAreaView>
   );
 }
+
+const styles = StyleSheet.create({
+  // ── Events strip (mirrors the parent home card) ──
+  evCard: {
+    width: 300,
+    flexDirection: 'row',
+    borderRadius: 18,
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
+  evLeft: {
+    width: 118,
+    alignSelf: 'stretch',
+    minHeight: 132,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#00000010',
+  },
+  evLeftDateChip: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    alignItems: 'center',
+    paddingVertical: 4,
+    backgroundColor: 'rgba(0,0,0,0.58)',
+  },
+  evLeftDay: { fontSize: 20, fontFamily: 'NunitoExtraBold', color: '#fff', lineHeight: 23 },
+  evLeftMonth: { fontSize: 9.5, fontFamily: 'NunitoBold', color: '#fff', letterSpacing: 0.6 },
+  evLeftMonthPlain: { fontSize: 11, fontFamily: 'NunitoBold', letterSpacing: 0.6 },
+  evLeftDayPlain: { fontSize: 32, fontFamily: 'NunitoExtraBold', lineHeight: 36 },
+  evBody: { flex: 1, padding: 14, justifyContent: 'center', gap: 2 },
+  evTitle: { fontSize: 15, fontFamily: 'NunitoBold', lineHeight: 20 },
+  evLocRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 5 },
+  evLoc: { fontSize: 12, fontFamily: 'Nunito', flex: 1 },
+  evCatBadge: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: 20,
+    marginTop: 8,
+  },
+  evCatText: { fontSize: 11, fontFamily: 'NunitoBold' },
+});

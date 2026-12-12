@@ -187,6 +187,7 @@ export default function StaffAcademicsLayout() {
         <Tabs.Screen name="students" />
         <Tabs.Screen name="manage" />
         <Tabs.Screen name="communication" />
+        <Tabs.Screen name="announcements" options={{ href: null }} />
         {/* Stack-only screens (hidden from tab bar, reached via router.push) */}
         <Tabs.Screen name="profile" options={{ href: null }} />
         <Tabs.Screen name="events" options={{ href: null }} />
